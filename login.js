@@ -1,0 +1,111 @@
+const $ = s => document.querySelector(s);
+const read = () => JSON.parse(localStorage.getItem('smarttrack_auth') || sessionStorage.getItem('smarttrack_auth') || 'null');
+if (read()) location.replace('index.html');
+
+// shortcut: demo login runs in the browser (credentials are visible in this file), set DEMO=false once /api/auth/login exists.
+const DEMO = true;
+const DEMO_USER = {
+    email: 'demo@smarttrack.com',
+    password: 'Demo1234',
+    token: 'demo',
+    userId: 1,
+    name: 'Aisha Rahman',
+    role: 'Product Designer'
+};
+
+$('#yr').textContent = new Date().getFullYear();
+if (DEMO) {
+    $('#demo').innerHTML = `<div class="g-note info"><i class="fa-solid fa-circle-info"></i><div><b>Demo mode</b>${DEMO_USER.email} · ${DEMO_USER.password}</div></div>`;
+}
+
+const showErr = msg => {
+    $('#err').innerHTML = msg
+        ? `<div class="g-note err"><i class="fa-solid fa-triangle-exclamation"></i><div>${msg}</div></div>`
+        : '';
+};
+
+$('#eye').onclick = () => {
+    const pw = $('#pw');
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    $('#eye').innerHTML = `<i class="fa-solid fa-eye${show ? '-slash' : ''}"></i>`;
+    $('#eye').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+};
+
+$('#forgot').onclick = e => {
+    e.preventDefault();
+    showErr('Contact your HR administrator to reset your password.');
+};
+
+// 3D tilt, moving highlight and background parallax (desktop pointers only)
+if (matchMedia('(hover:hover) and (prefers-reduced-motion:no-preference)').matches) {
+    const card = $('#card');
+    const root = document.documentElement.style;
+    addEventListener('mousemove', e => {
+        const x = e.clientX / innerWidth - 0.5;
+        const y = e.clientY / innerHeight - 0.5;
+        root.setProperty('--px', x.toFixed(3));
+        root.setProperty('--py', y.toFixed(3));
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--rx', (-y * 5).toFixed(2) + 'deg');
+        card.style.setProperty('--ry', (x * 6).toFixed(2) + 'deg');
+        card.style.setProperty('--lx', (((e.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
+        card.style.setProperty('--ly', (((e.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+    });
+    document.addEventListener('mouseleave', () => {
+        card.style.setProperty('--rx', '0deg');
+        card.style.setProperty('--ry', '0deg');
+    });
+}
+
+async function authenticate(email, password) {
+    if (DEMO) {
+        if (email.toLowerCase() === DEMO_USER.email && password === DEMO_USER.password) {
+            return DEMO_USER;
+        }
+        throw new Error('Invalid email or password.');
+    }
+    let r;
+    try {
+        r = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+        });
+    } catch {
+        throw new Error('Connection error. Please try again.');
+    }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.message || 'Invalid email or password.');
+    return d;
+}
+
+$('#f').onsubmit = async e => {
+    e.preventDefault();
+    showErr('');
+    const email = $('#email').value.trim();
+    const password = $('#pw').value;
+    if (!email || !/^\S+@\S+\.\S+$/.test(email)) return showErr('Enter a valid email address.');
+    if (!password) return showErr('Enter your password.');
+
+    const btn = $('#go');
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing in…';
+    try {
+        const u = await authenticate(email, password);
+        const keep = $('#remember').checked;
+        localStorage.removeItem('smarttrack_auth');
+        sessionStorage.removeItem('smarttrack_auth');
+        (keep ? localStorage : sessionStorage).setItem(
+            'smarttrack_auth',
+            JSON.stringify({ token: u.token, userId: u.userId, name: u.name, role: u.role })
+        );
+        location.replace('index.html');
+    } catch (err) {
+        showErr(err.message);
+        btn.disabled = false;
+        btn.innerHTML = label;
+        $('#pw').select();
+    }
+};

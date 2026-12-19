@@ -1,0 +1,499 @@
+/* SMARTTRACK login: Premium Charcoal Black Liquid Glass */
+:root {
+    --bg-0: #08090B;
+    --bg-1: #101216;
+    --bg-2: #171A20;
+    --accent: #8FBCE8;
+    --silver: #C7D5E8;
+    --px: 0;
+    --py: 0;
+}
+
+html,
+body {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+}
+
+body {
+    color: #fff;
+    font-family: Inter, Manrope, "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background:
+        radial-gradient(900px 600px at 14% 8%, rgba(143, 188, 232, 0.16) 0%, transparent 60%),
+        radial-gradient(820px 560px at 90% 92%, rgba(199, 213, 232, 0.1) 0%, transparent 58%),
+        linear-gradient(160deg, #08090B 0%, #101216 52%, #08090B 100%);
+}
+
+.login-shell {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* ---------- Atmospheric Background Scene ---------- */
+.scene {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(95px);
+    opacity: 0.45;
+    animation: drift 20s ease-in-out infinite alternate;
+}
+
+.b1 {
+    width: 440px;
+    height: 440px;
+    left: -100px;
+    top: -80px;
+    background: rgba(143, 188, 232, 0.35);
+}
+
+.b2 {
+    width: 520px;
+    height: 520px;
+    right: -140px;
+    bottom: -160px;
+    background: rgba(199, 213, 232, 0.24);
+    animation-delay: -6s;
+}
+
+.b3 {
+    width: 340px;
+    height: 340px;
+    left: 42%;
+    top: 46%;
+    background: rgba(255, 255, 255, 0.08);
+    opacity: 0.4;
+    animation-delay: -11s;
+}
+
+@keyframes drift {
+    to {
+        transform: translate(50px, 35px) scale(1.12);
+    }
+}
+
+.orb {
+    position: absolute;
+    border-radius: 50%;
+    width: var(--s);
+    height: var(--s);
+    translate: calc(var(--px) * var(--d) * 1px) calc(var(--py) * var(--d) * 1px);
+    animation: bob 10s ease-in-out infinite;
+    background:
+        radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.72) 0, rgba(255, 255, 255, 0.1) 14%, transparent 26%),
+        radial-gradient(circle at 34% 32%, rgba(199, 213, 232, 0.32) 0%, #1C212A 52%, #08090B 100%);
+    box-shadow:
+        inset -14px -18px 34px rgba(0, 0, 0, 0.75),
+        inset 10px 12px 24px rgba(255, 255, 255, 0.18),
+        0 40px 70px -10px rgba(0, 0, 0, 0.75);
+}
+
+.o1 {
+    --s: 140px;
+    --d: -26;
+    left: max(3%, calc(50% - 560px));
+    top: 16%;
+}
+
+.o2 {
+    --s: 210px;
+    --d: 18;
+    right: max(2%, calc(50% - 600px));
+    bottom: 8%;
+    animation-delay: -3s;
+}
+
+.o3 {
+    --s: 60px;
+    --d: 44;
+    left: calc(50% + 230px);
+    top: 20%;
+    z-index: 5;
+    animation-delay: -5s;
+}
+
+@keyframes bob {
+    50% {
+        transform: translateY(-14px) rotate(5deg);
+    }
+}
+
+.ring {
+    position: absolute;
+    width: 280px;
+    height: 280px;
+    border-radius: 50%;
+    left: calc(50% - 470px);
+    bottom: 6%;
+    border: 22px solid rgba(255, 255, 255, 0.055);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    box-shadow:
+        inset 0 2px 4px rgba(255, 255, 255, 0.25),
+        inset 0 -6px 14px rgba(0, 0, 0, 0.55),
+        0 30px 60px rgba(0, 0, 0, 0.6);
+    translate: calc(var(--px) * -30px) calc(var(--py) * -30px);
+    animation: bob 13s ease-in-out infinite reverse;
+}
+
+/* ---------- Brand ---------- */
+.g-logo {
+    width: clamp(46px, 6.5vh, 64px);
+    height: clamp(46px, 6.5vh, 64px);
+    border-radius: clamp(15px, 2vh, 20px);
+    display: grid;
+    place-items: center;
+    font-size: clamp(20px, 3vh, 26px);
+    color: #F5F7FA;
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    box-shadow:
+        0 18px 40px rgba(0, 0, 0, 0.65),
+        inset 0 1px 1px rgba(255, 255, 255, 0.4),
+        inset 0 -3px 8px rgba(143, 188, 232, 0.14);
+}
+
+.g-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.22rem 0.75rem;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #C5CAD3;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.g-pill b {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #8FBCE8;
+    box-shadow: 0 0 10px rgba(143, 188, 232, 0.85);
+}
+
+/* ---------- Liquid Glass Card ---------- */
+.glass {
+    position: relative;
+    width: 100%;
+    max-width: 430px;
+    max-height: 100%;
+    padding: clamp(1.15rem, 2.8vh, 2rem) clamp(1.15rem, 4vw, 2.15rem);
+    border-radius: clamp(22px, 3vh, 30px);
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.095), rgba(255, 255, 255, 0.03) 55%, rgba(255, 255, 255, 0.06));
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow:
+        0 40px 90px -20px rgba(0, 0, 0, 0.85),
+        0 14px 32px rgba(0, 0, 0, 0.5),
+        inset 0 1px 1px rgba(255, 255, 255, 0.3),
+        inset 0 -1px 1px rgba(255, 255, 255, 0.06);
+    transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transition: transform 0.2s ease-out;
+    animation: rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(400px circle at var(--lx, 25%) var(--ly, 0%), rgba(199, 213, 232, 0.18), transparent 55%);
+}
+
+.glass::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0) 32%, rgba(255, 255, 255, 0) 68%, rgba(143, 188, 232, 0.28));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+}
+
+.glass>* {
+    position: relative;
+    z-index: 1;
+}
+
+@keyframes rise {
+    from {
+        opacity: 0;
+        transform: perspective(1100px) translateY(20px) rotateX(6deg) scale(0.97);
+    }
+}
+
+.g-title {
+    font-size: clamp(1.3rem, 2.8vh, 1.65rem);
+    line-height: 1.15;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+.g-sub {
+    color: #C5CAD3;
+}
+
+.g-label {
+    display: block;
+    margin-bottom: 0.3rem;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #C5CAD3;
+}
+
+/* ---------- Fields ---------- */
+.g-field {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    height: clamp(42px, 5.6vh, 50px);
+    padding: 0 0.95rem;
+    border-radius: 15px;
+    transition: 0.2s;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.g-field:focus-within {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(143, 188, 232, 0.65);
+    box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.35), 0 0 0 3px rgba(143, 188, 232, 0.22);
+}
+
+.g-field>i {
+    color: #858C98;
+    width: 1.1em;
+    text-align: center;
+}
+
+.g-field input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    color: #FFFFFF;
+    font: inherit;
+}
+
+.g-field input::placeholder {
+    color: #858C98;
+}
+
+.g-field input:-webkit-autofill {
+    -webkit-text-fill-color: #FFFFFF;
+    caret-color: #FFFFFF;
+    transition: background-color 600000s 0s;
+}
+
+.g-eye {
+    color: #858C98;
+    padding: 0.25rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.g-eye:hover {
+    color: #FFFFFF;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.g-check {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 17px;
+    height: 17px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.06);
+    transition: 0.2s;
+}
+
+.g-check:checked {
+    background: linear-gradient(180deg, #C7D5E8, #8FBCE8);
+    border-color: #F5F7FA;
+}
+
+.g-check:checked::after {
+    content: "\f00c";
+    font-family: "Font Awesome 6 Free";
+    font-weight: 900;
+    font-size: 10px;
+    color: #08090B;
+}
+
+.g-link {
+    color: #C7D5E8;
+    font-weight: 500;
+}
+
+.g-link:hover {
+    color: #FFFFFF;
+    text-decoration: underline;
+}
+
+/* ---------- Primary Frosted Silver Button ---------- */
+.g-btn {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    height: clamp(44px, 5.8vh, 52px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    border-radius: 17px;
+    font-weight: 700;
+    font-size: clamp(14.5px, 2vh, 16px);
+    color: #08090B;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    background: linear-gradient(180deg, #F5F7FA 0%, #C7D5E8 100%);
+    box-shadow:
+        0 14px 30px -8px rgba(0, 0, 0, 0.75),
+        0 0 24px -6px rgba(143, 188, 232, 0.35),
+        inset 0 1px 0 #FFFFFF;
+    transition: transform 0.2s, box-shadow 0.2s, filter 0.2s;
+}
+
+.g-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    filter: brightness(1.04);
+    box-shadow:
+        0 18px 36px -8px rgba(0, 0, 0, 0.8),
+        0 0 28px -4px rgba(143, 188, 232, 0.5),
+        inset 0 1px 0 #FFFFFF;
+}
+
+.g-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.99);
+}
+
+.g-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+/* ---------- Notes ---------- */
+.g-note {
+    display: flex;
+    gap: 0.65rem;
+    align-items: flex-start;
+    padding: 0.55rem 0.8rem;
+    margin-bottom: 0.75rem;
+    border-radius: 13px;
+    font-size: 12px;
+    line-height: 1.3;
+    animation: rise 0.3s both;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #C5CAD3;
+}
+
+.g-note b {
+    display: inline;
+    margin-right: 0.35rem;
+    color: #FFFFFF;
+}
+
+.g-note i {
+    margin-top: 2px;
+}
+
+.g-note.info i {
+    color: #8FBCE8;
+}
+
+.g-note.err {
+    background: rgba(248, 113, 113, 0.16);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #FEE2E2;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass {
+        background: rgba(16, 18, 22, 0.94);
+    }
+}
+
+/* Side-by-side split layout: Company left, Form right (desktop & tablet) */
+.login-shell {
+    display: grid;
+    grid-template-columns: minmax(260px, 1fr) minmax(340px, 430px);
+    grid-template-rows: 1fr auto;
+    align-items: center;
+    gap: 0.5rem clamp(1.5rem, 5vw, 5rem);
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.login-brand {
+    grid-column: 1;
+    grid-row: 1;
+    align-items: flex-start;
+    text-align: left;
+}
+
+.login-main {
+    grid-column: 2;
+    grid-row: 1;
+    height: 100%;
+    min-height: 0;
+}
+
+.login-footer {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    text-align: center;
+}
+
+/* Stack vertically only on narrow portrait phones */
+@media (max-width: 767px) and (min-height: 620px) {
+    .login-shell {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .login-brand {
+        align-items: center;
+        text-align: center;
+    }
+
+    .login-main {
+        flex: 1;
+        width: 100%;
+        justify-content: center;
+    }
+}

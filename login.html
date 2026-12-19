@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full overflow-hidden">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign in · SMARTTRACK</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="login.css">
+</head>
+
+<body class="h-full overflow-hidden">
+  <div class="scene" aria-hidden="true">
+    <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+    <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+    <span class="ring"></span>
+  </div>
+
+  <div class="login-shell relative z-10 mx-auto h-dvh max-h-screen w-full max-w-6xl overflow-hidden px-5 sm:px-8">
+    <!-- Brand, left side -->
+    <header class="login-brand flex shrink-0 flex-col items-center text-center md:items-start md:text-left">
+      <div class="g-logo"><i class="fa-solid fa-location-dot"></i></div>
+      <h1 class="mt-3 text-2xl font-bold tracking-[.32em] sm:text-3xl [text-shadow:0_2px_14px_rgba(2,10,30,.45)]">
+        SMARTTRACK</h1>
+      <p class="mt-1 text-xs text-white/70 sm:text-sm">Employee Attendance &amp; Location Verification</p>
+      <span class="g-pill mt-2.5"><b></b>Demo Company</span>
+    </header>
+
+    <!-- Login card, right side -->
+    <main class="login-main flex min-h-0 w-full items-center justify-center md:justify-end">
+      <div class="glass" id="card">
+        <h2 class="g-title">Welcome back</h2>
+        <p class="g-sub mb-3 mt-0.5 text-sm sm:mb-4">Sign in to your workspace.</p>
+
+        <div id="err" aria-live="polite"></div>
+        <div id="demo"></div>
+
+        <form id="f" novalidate>
+          <label for="email" class="g-label">Email</label>
+          <div class="g-field mb-3 sm:mb-3.5">
+            <i class="fa-solid fa-envelope"></i>
+            <input id="email" type="email" autocomplete="username" placeholder="name@company.com" required autofocus>
+          </div>
+
+          <label for="pw" class="g-label">Password</label>
+          <div class="g-field mb-3 sm:mb-3.5">
+            <i class="fa-solid fa-lock"></i>
+            <input id="pw" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+            <button type="button" id="eye" class="g-eye" aria-label="Show password"><i
+                class="fa-solid fa-eye"></i></button>
+          </div>
+
+          <div class="mb-4 flex items-center justify-between text-xs sm:mb-5 sm:text-sm">
+            <label class="flex cursor-pointer items-center gap-2 text-white/80">
+              <input id="remember" type="checkbox" class="g-check"> Remember me
+            </label>
+            <a href="#" id="forgot" class="g-link">Forgot password?</a>
+          </div>
+
+          <button type="submit" id="go" class="g-btn"><i class="fa-solid fa-right-to-bracket"></i> Sign in</button>
+        </form>
+
+        <p class="mt-3.5 text-center text-[11px] text-white/60 sm:mt-4 sm:text-xs">Accounts are created by your HR
+          administrator.</p>
+      </div>
+    </main>
+
+    <p class="login-footer shrink-0 text-[11px] text-white/40 sm:text-xs">© <span id="yr"></span> SMARTTRACK · Demo
+      Company</p>
+  </div>
+
+  <script src="login.js" defer></script>
+</body>
+
+</html>
