@@ -1,0 +1,157 @@
+const express = require('express'), { Pool } = require('pg'), bcrypt = require('bcryptjs'), jwt = require('jsonwebtoken');
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
+require('dotenv').config();
+const { DATABASE_URL, JWT_SECRET, PORT = 3000, COMPANY_TZ = 'Asia/Singapore', ALLOW_SIM = '' } = process.env;
+const GRACE = +(process.env.GRACE_MIN || 540); // clock in after 09:00 = late
+if (!DATABASE_URL || !JWT_SECRET || JWT_SECRET.length < 16) throw new Error('Set DATABASE_URL and a JWT_SECRET of 16+ characters (see .env.example)');
+
+const pool = new Pool({ connectionString: DATABASE_URL });
+const q = (sql, p) => pool.query(sql, p).then(r => r.rows);
+const ROLES = ['employee', 'hr', 'admin'], DEPTS = ['Design', 'Engineering', 'People', 'Sales', 'Finance', 'Marketing', 'IT', 'Operations'];
+const USER = 'id, name, email, role, title, dept, site_id AS site, since::text AS since';
+const attCols = p => ['user_id AS emp', 'date::text AS date', 'clock_in AS inn', 'clock_out AS "out"', 'site_id AS site', 'distance AS dist', 'status'].map(c => p + c).join(', ');
+const ATT = attCols('');
+
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }) };
+const h = f => (req, res, next) => f(req, res, next).catch(next);
+
+function nowLocal() { // current date and minute in the company time zone, from the server clock
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: COMPANY_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute };
+}
+function metres(a, b, c, d) {
+  const R = 6371000, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r, k = Math.sin(x / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(y / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(k));
+}
+
+// Loads the signed-in user from the database on every request, so role changes and deactivation apply immediately.
+const auth = (...roles) => h(async (req, res, next) => {
+  let id; try { id = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), JWT_SECRET).sub } catch { fail(401, 'Please sign in again.') }
+  const [u] = await q(`SELECT ${USER} FROM users WHERE id = $1 AND active`, [id]);
+  if (!u) fail(401, 'Please sign in again.');
+  if (roles.length && !roles.includes(u.role)) fail(403, 'You do not have access to this.');
+  req.user = u; next();
+});
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '10kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const fails = new Map(); // shortcut: in-memory login throttle, fine for one server process; use a shared store if you run several
+app.post('/api/auth/login', h(async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase(), key = email + '|' + req.ip, f = fails.get(key), live = f && Date.now() - f.t < 15 * 60e3;
+  if (live && f.n >= 5) fail(429, 'Too many attempts. Try again in 15 minutes.');
+  const [u] = await q('SELECT id, name, role, title, password_hash FROM users WHERE lower(email) = $1 AND active', [email]);
+  if (!u || !(await bcrypt.compare(String(req.body.password || ''), u.password_hash))) {
+    fails.set(key, { n: live ? f.n + 1 : 1, t: Date.now() }); fail(401, 'Invalid email or password.');
+  }
+  fails.delete(key);
+  res.json({ token: jwt.sign({ sub: u.id }, JWT_SECRET, { expiresIn: '12h' }), userId: u.id, name: u.name, role: u.role, title: u.title });
+}));
+
+app.get('/api/me', auth(), (req, res) => res.json({ user: req.user, today: nowLocal().date, grace: GRACE, allowSim: !!ALLOW_SIM }));
+
+app.get('/api/sites', auth(), h(async (req, res) => res.json(await q('SELECT id, name, addr, lat, lng, radius AS r FROM sites ORDER BY id'))));
+app.patch('/api/sites/:id', auth('admin'), h(async (req, res) => {
+  const r = req.body.radius; if (!Number.isInteger(r) || r < 50 || r > 500) fail(400, 'Radius must be 50–500 m.');
+  const [s] = await q('UPDATE sites SET radius = $1 WHERE id = $2 RETURNING id, name, addr, lat, lng, radius AS r', [r, +req.params.id]);
+  s ? res.json(s) : fail(404, 'Site not found.');
+}));
+
+const SITE = 'id, name, addr, lat, lng, radius AS r';
+function siteFields(b) {
+  const name = String(b.name ?? '').trim(), addr = String(b.addr ?? '').trim(), { lat, lng, radius } = b;
+  if (name.length < 2 || name.length > 60) fail(400, 'Enter a site name.');
+  if (addr.length < 2 || addr.length > 120) fail(400, 'Enter an address.');
+  if (typeof lat !== 'number' || typeof lng !== 'number' || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail(400, 'Enter a valid latitude and longitude.');
+  if (!Number.isInteger(radius) || radius < 50 || radius > 500) fail(400, 'Radius must be 50–500 m.');
+  return [name, addr, lat, lng, radius];
+}
+app.post('/api/sites', auth('admin'), h(async (req, res) => {
+  const [s] = await q(`INSERT INTO sites (name, addr, lat, lng, radius) VALUES ($1,$2,$3,$4,$5) RETURNING ${SITE}`, siteFields(req.body));
+  res.status(201).json(s);
+}));
+app.put('/api/sites/:id', auth('admin'), h(async (req, res) => {
+  const [s] = await q(`UPDATE sites SET name=$1, addr=$2, lat=$3, lng=$4, radius=$5 WHERE id=$6 RETURNING ${SITE}`, [...siteFields(req.body), +req.params.id]);
+  s ? res.json(s) : fail(404, 'Site not found.');
+}));
+
+app.get('/api/users', auth('hr', 'admin'), h(async (req, res) =>
+  res.json(await q(`SELECT ${USER} FROM users WHERE active ${req.user.role === 'admin' ? '' : "AND role <> 'admin'"} ORDER BY name`))));
+
+app.post('/api/users', auth('hr', 'admin'), h(async (req, res) => {
+  const b = req.body, s = k => String(b[k] ?? '').trim(), email = s('email').toLowerCase(), pw = String(b.password ?? '');
+  const role = req.user.role === 'admin' ? s('role') : 'employee'; // HR can only create employees
+  if (!/^[\p{L}\p{M} .'’-]{2,60}$/u.test(s('name'))) fail(400, 'Enter a valid name.');
+  if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 120) fail(400, 'Enter a valid email address.');
+  if (pw.length < 8 || pw.length > 72) fail(400, 'Password must be 8–72 characters.');
+  if (!/^[\p{L}\p{N} &.,'/-]{2,60}$/u.test(s('title'))) fail(400, 'Job title has unsupported characters.');
+  if (!ROLES.includes(role) || !DEPTS.includes(s('dept'))) fail(400, 'Invalid role or department.');
+  try {
+    const [u] = await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id, since) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${USER}`,
+      [s('name'), email, await bcrypt.hash(pw, 10), role, s('title'), s('dept'), +b.site, nowLocal().date]);
+    res.status(201).json(u);
+  } catch (e) { fail(e.code === '23505' ? 409 : e.code === '23503' ? 400 : 500, e.code === '23505' ? 'That email is already in use.' : e.code === '23503' ? 'Unknown site.' : 'Server error.') }
+}));
+
+app.patch('/api/users/:id/role', auth('admin'), h(async (req, res) => {
+  const id = +req.params.id, role = req.body.role;
+  if (id === req.user.id) fail(400, 'You cannot change your own role.');
+  if (!ROLES.includes(role)) fail(400, 'Invalid role.');
+  // an admin who becomes staff starts counting attendance from today
+  const [u] = await q(`UPDATE users SET role = $1, since = CASE WHEN role = 'admin' AND $1 <> 'admin' THEN $3::date ELSE since END WHERE id = $2 AND active RETURNING ${USER}`, [role, id, nowLocal().date]);
+  u ? res.json(u) : fail(404, 'User not found.');
+}));
+
+app.delete('/api/users/:id', auth('hr', 'admin'), h(async (req, res) => {
+  const id = +req.params.id;
+  if (id === req.user.id) fail(400, 'You cannot delete your own account.');
+  const [me] = await q('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  // 403, not 401: the client signs you out on 401
+  if (!(await bcrypt.compare(String(req.body.password || ''), me.password_hash))) fail(403, 'Wrong password.');
+  // soft delete keeps attendance history; renaming the email frees it for reuse. HR may only delete employees.
+  const [u] = await q(`UPDATE users SET active = false, email = email || '.deleted.' || id WHERE id = $1 AND active ${req.user.role === 'admin' ? '' : "AND role = 'employee'"} RETURNING id`, [id]);
+  u ? res.json({ id }) : fail(404, 'User not found.');
+}));
+
+app.post('/api/clock/in', auth('employee', 'hr'), h(async (req, res) => {
+  const { lat, lng } = req.body;
+  if (typeof lat !== 'number' || typeof lng !== 'number' || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail(400, 'Location is required.');
+  const best = (await q('SELECT id, name, lat, lng, radius FROM sites')).map(s => ({ s, d: metres(lat, lng, s.lat, s.lng) })).sort((a, b) => a.d - b.d)[0];
+  if (best.d > best.s.radius) fail(403, `You are ${best.d >= 1000 ? (best.d / 1000).toFixed(1) + ' km' : Math.round(best.d) + ' m'} from ${best.s.name} (limit ${best.s.radius} m).`);
+  const { date, min } = nowLocal();
+  const [r] = await q(`INSERT INTO attendance (user_id, date, clock_in, site_id, distance, status) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id, date) DO NOTHING RETURNING ${ATT}`,
+    [req.user.id, date, min, best.s.id, Math.round(best.d), min > GRACE ? 'late' : 'present']);
+  r ? res.json(r) : fail(409, 'You already clocked in today.');
+}));
+app.post('/api/clock/out', auth('employee', 'hr'), h(async (req, res) => {
+  const { date, min } = nowLocal();
+  const [r] = await q(`UPDATE attendance SET clock_out = $3 WHERE user_id = $1 AND date = $2 AND clock_out IS NULL RETURNING ${ATT}`, [req.user.id, date, min]);
+  r ? res.json(r) : fail(409, 'You are not clocked in, or already clocked out.');
+}));
+
+// Employees get only their own rows. HR/admin get all staff, last 120 days unless ?from=YYYY-MM-DD is given.
+app.get('/api/attendance', auth(), h(async (req, res) => {
+  if (req.user.role === 'employee') return res.json(await q(`SELECT ${ATT} FROM attendance WHERE user_id = $1 ORDER BY date`, [req.user.id]));
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : null;
+  res.json(await q(`SELECT ${attCols('a.')} FROM attendance a JOIN users u ON u.id = a.user_id WHERE u.role <> 'admin' AND a.date >= COALESCE($1::date, current_date - 120) ORDER BY a.date`, [from]));
+}));
+
+app.use((err, req, res, next) => {
+  if (!err.status) console.error(err);
+  res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error.' });
+});
+
+async function init() {
+  await pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  if (!(await q('SELECT 1 FROM sites LIMIT 1')).length) await pool.query(`INSERT INTO sites (name, addr, lat, lng, radius) VALUES
+    ('Headquarters','Marina Boulevard',1.2834,103.8607,150), ('Tech Park Branch','One-North Crescent',1.3329,103.7436,200), ('Harbour Office','Telok Blangah Road',1.2644,103.8222,120)`);
+  if (!(await q('SELECT 1 FROM users LIMIT 1')).length) {
+    const email = process.env.ADMIN_EMAIL || 'admin@gmail.com', pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id) VALUES ('Administrator',$1,$2,'admin','Administrator','IT',1)`, [email, await bcrypt.hash(pw, 10)]);
+    console.log(`Created first admin: ${email}${process.env.ADMIN_PASSWORD ? '' : ' / ' + pw + '  (change it, this is shown once)'}`);
+  }
+}
+if (require.main === module) init().then(() => app.listen(PORT, () => console.log('SMARTTRACK on http://localhost:' + PORT))).catch(e => { console.error(e); process.exit(1) });
+module.exports = { app, init, pool };

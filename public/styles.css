@@ -1018,3 +1018,38 @@ input[type="range"] {
 .banner .fa-solid {
     margin-top: 3px;
 }
+/* ---------- Modal & small controls ---------- */
+.modal {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(4px);
+}
+
+.modal .card {
+    width: 100%;
+    max-width: 460px;
+    max-height: 92vh;
+    overflow: auto;
+}
+
+.modal label {
+    display: block;
+    margin: 12px 0 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-2);
+}
+
+.modal .field input,
+.modal .field select {
+    width: 100%;
+}
+
+.field.sm {
+    height: 34px;
+}

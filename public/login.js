@@ -2,22 +2,7 @@ const $ = s => document.querySelector(s);
 const read = () => JSON.parse(localStorage.getItem('smarttrack_auth') || sessionStorage.getItem('smarttrack_auth') || 'null');
 if (read()) location.replace('index.html');
 
-// shortcut: demo login runs in the browser (credentials are visible in this file), set DEMO=false once /api/auth/login exists.
-const DEMO = true;
-const DEMO_USER = {
-    email: 'demo@smarttrack.com',
-    password: 'Demo1234',
-    token: 'demo',
-    userId: 1,
-    name: 'Aisha Rahman',
-    role: 'Product Designer'
-};
-
 $('#yr').textContent = new Date().getFullYear();
-if (DEMO) {
-    $('#demo').innerHTML = `<div class="g-note info"><i class="fa-solid fa-circle-info"></i><div><b>Demo mode</b>${DEMO_USER.email} · ${DEMO_USER.password}</div></div>`;
-}
-
 const showErr = msg => {
     $('#err').innerHTML = msg
         ? `<div class="g-note err"><i class="fa-solid fa-triangle-exclamation"></i><div>${msg}</div></div>`
@@ -59,12 +44,6 @@ if (matchMedia('(hover:hover) and (prefers-reduced-motion:no-preference)').match
 }
 
 async function authenticate(email, password) {
-    if (DEMO) {
-        if (email.toLowerCase() === DEMO_USER.email && password === DEMO_USER.password) {
-            return DEMO_USER;
-        }
-        throw new Error('Invalid email or password.');
-    }
     let r;
     try {
         r = await fetch('/api/auth/login', {
@@ -99,7 +78,7 @@ $('#f').onsubmit = async e => {
         sessionStorage.removeItem('smarttrack_auth');
         (keep ? localStorage : sessionStorage).setItem(
             'smarttrack_auth',
-            JSON.stringify({ token: u.token, userId: u.userId, name: u.name, role: u.role })
+            JSON.stringify({ token: u.token, userId: u.userId, name: u.name, role: u.role, title: u.title })
         );
         location.replace('index.html');
     } catch (err) {
