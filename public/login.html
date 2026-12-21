@@ -8,6 +8,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
   <link rel="stylesheet" href="login.css">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" defer></script>
 </head>
 
 <body class="h-full overflow-hidden">
@@ -18,8 +19,8 @@
   </div>
 
   <div class="login-shell relative z-10 mx-auto h-dvh max-h-screen w-full max-w-6xl overflow-hidden px-5 sm:px-8">
-    <!-- Brand, left side -->
-    <header class="login-brand flex shrink-0 flex-col items-center text-center md:items-start md:text-left">
+    <!-- Company name, centred above both panels -->
+    <header class="login-brand flex shrink-0 flex-col items-center text-center">
       <div class="g-logo"><i class="fa-solid fa-location-dot"></i></div>
       <h1 class="mt-3 text-2xl font-bold tracking-[.32em] sm:text-3xl [text-shadow:0_2px_14px_rgba(2,10,30,.45)]">
         SMARTTRACK</h1>
@@ -27,8 +28,18 @@
       <span class="g-pill mt-2.5"><b></b>Demo Company</span>
     </header>
 
-    <!-- Login card, right side -->
-    <main class="login-main flex min-h-0 w-full items-center justify-center md:justify-end">
+    <!-- QR, left -->
+    <section class="login-qr">
+      <div class="glass qr-card">
+        <h2 class="g-title">Scan to clock in</h2>
+        <p class="g-sub mb-3 mt-0.5 text-sm">Scan with your phone. Your location is verified.</p>
+        <div class="qr-box"><img id="qr" alt="Attendance QR code" hidden><span id="qr-msg">Loading…</span></div>
+        <p class="qr-count"><i class="fa-solid fa-rotate"></i> New code in <b id="qr-sec">30</b>s</p>
+      </div>
+    </section>
+
+    <!-- Login card, right -->
+    <main class="login-main flex min-h-0 w-full items-center justify-center">
       <div class="glass" id="card">
         <h2 class="g-title">Welcome back</h2>
         <p class="g-sub mb-3 mt-0.5 text-sm sm:mb-4">Sign in to your workspace.</p>

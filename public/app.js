@@ -209,15 +209,22 @@ function simulate(k) {
   if (!k) return; const [n, sid, dx, dy] = PRESETS[k], s = siteOf(sid);
   pos = { lat: s.lat + dy / 110540, lng: s.lng + dx / (111320 * Math.cos(s.lat * Math.PI / 180)), src: 'Simulated — ' + n }; render()
 }
-async function clock(type) {
+async function clock(type, token) {
   if (type === 'in' && !(verdict()?.ok)) return toast('Location not verified.', 'bad');
   try { // the server re-checks the location and decides late/on time
-    const r = await api('/api/clock/' + type, type === 'in' ? { lat: pos.lat, lng: pos.lng } : {});
+    const r = await api(token ? '/api/clock/qr' : '/api/clock/' + type, type === 'in' ? { lat: pos.lat, lng: pos.lng, token } : {});
     const i = ATT.findIndex(x => x.emp === ME && x.date === r.date); i < 0 ? ATT.push(r) : ATT[i] = r; mine = r;
     if (type === 'in') toast(r.status === 'late' ? 'Clocked in at ' + T(r.inn) + ' (late).' : 'Clocked in at ' + T(r.inn) + '. Have a great day!', r.status === 'late' ? 'warn' : 'ok');
     else toast('Clocked out at ' + T(r.out) + '. See you tomorrow!');
   } catch (e) { toast(esc(e.message), 'bad') }
   render()
+}
+
+function qrClockIn(token) { // opened from a scanned QR: get GPS, then clock in with the token
+  if (!navigator.geolocation) return toast('Geolocation is not supported on this device.', 'warn');
+  toast('Verifying your location…', 'info');
+  navigator.geolocation.getCurrentPosition(p => { pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, src: 'Device GPS' }; render(); clock('in', token) },
+    e => toast('Location unavailable (' + esc(e.message) + '). Allow location access, then scan again.', 'warn'), { enableHighAccuracy: true, timeout: 10000 })
 }
 
 // HR + Admin: every employee's clock-ins with date, time and lateness
@@ -391,5 +398,6 @@ function render() {
   document.querySelectorAll('[data-to]').forEach(countUp); if (k === 'records') bindRecords(); tick()
 }
 function tick() { const n = new Date(), t = n.toLocaleTimeString('en-GB'); $('#topclock').innerHTML = ic('clock') + `<span>${t}</span>`; const b = $('#bc'); if (b) b.textContent = t }
-addEventListener('hashchange', render); setInterval(tick, 1000); render();
+const qrTok = (location.hash.match(/^#qr=([\w.-]+)$/) || [])[1]; if (qrTok) history.replaceState(null, '', '#checkin');
+addEventListener('hashchange', render); setInterval(tick, 1000); render(); if (qrTok) qrClockIn(qrTok);
 

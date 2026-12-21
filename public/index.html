@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>if (!localStorage.getItem("smarttrack_auth") && !sessionStorage.getItem("smarttrack_auth")) location.replace("login.html")</script>
+  <script>if (!localStorage.getItem("smarttrack_auth") && !sessionStorage.getItem("smarttrack_auth")) location.replace("login.html" + location.hash)</script>
   <title>SMARTTRACK · Employee Attendance & Location Verification System</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>tailwind.config = { theme: { extend: { colors: { navy: '#F5F7FA', royal: '#8FBCE8', mute: '#858C98' } } } }</script>
@@ -50,13 +50,13 @@
 
   <script src="data.js"></script>
   <script>
-    // Load everything the page needs, then start app.js (it reads window.BOOT).
-    (async () => {
-      const [m, sites] = await Promise.all([api('/api/me'), api('/api/sites')]);
-      const users = m.user.role === 'employee' ? [m.user] : await api('/api/users');
-      window.BOOT = { me: m.user, users, sites, att: await api('/api/attendance'), today: m.today, grace: m.grace, allowSim: m.allowSim };
-      document.body.append(Object.assign(document.createElement('script'), { src: 'app.js' }));
-    })().catch(e => { document.body.textContent = 'Could not load SMARTTRACK: ' + e.message });
+      // Load everything the page needs, then start app.js (it reads window.BOOT).
+      (async () => {
+        const [m, sites] = await Promise.all([api('/api/me'), api('/api/sites')]);
+        const users = m.user.role === 'employee' ? [m.user] : await api('/api/users');
+        window.BOOT = { me: m.user, users, sites, att: await api('/api/attendance'), today: m.today, grace: m.grace, allowSim: m.allowSim };
+        document.body.append(Object.assign(document.createElement('script'), { src: 'app.js' }));
+      })().catch(e => { document.body.textContent = 'Could not load SMARTTRACK: ' + e.message });
   </script>
 </body>
 

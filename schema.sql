@@ -35,3 +35,14 @@ CREATE TABLE IF NOT EXISTS attendance (
   UNIQUE (user_id, date)
 );
 CREATE INDEX IF NOT EXISTS attendance_date_idx ON attendance (date);
+
+-- Phones that may confirm a QR sign in/out. A phone seen for the first time is saved as pending until HR approves it.
+CREATE TABLE IF NOT EXISTS devices (
+  id         serial PRIMARY KEY,
+  user_id    int NOT NULL REFERENCES users(id),
+  device_id  text NOT NULL,
+  label      text NOT NULL,
+  approved   boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, device_id)
+);

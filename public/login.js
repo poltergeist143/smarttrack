@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const read = () => JSON.parse(localStorage.getItem('smarttrack_auth') || sessionStorage.getItem('smarttrack_auth') || 'null');
-if (read()) location.replace('index.html');
+if (read()) location.replace('index.html' + location.hash);
 
 $('#yr').textContent = new Date().getFullYear();
 const showErr = msg => {
@@ -80,7 +80,7 @@ $('#f').onsubmit = async e => {
             'smarttrack_auth',
             JSON.stringify({ token: u.token, userId: u.userId, name: u.name, role: u.role, title: u.title })
         );
-        location.replace('index.html');
+        location.replace('index.html' + location.hash);
     } catch (err) {
         showErr(err.message);
         btn.disabled = false;
@@ -88,3 +88,20 @@ $('#f').onsubmit = async e => {
         $('#pw').select();
     }
 };
+
+// Rotating QR: the server issues a token that lasts 30–60 s; the code is redrawn as each one runs out.
+let qrTimer, qrLeft = 0;
+async function loadQr() {
+    try {
+        const d = await (await fetch('/api/qr', { cache: 'no-store' })).json();
+        const code = qrcode(0, 'M'); code.addData(location.origin + '/index.html#qr=' + d.token); code.make();
+        $('#qr').src = code.createDataURL(6); $('#qr').hidden = false; $('#qr-msg').hidden = true;
+        qrLeft = Math.ceil(d.expires / 1000);
+        clearTimeout(qrTimer); qrTimer = setTimeout(loadQr, d.expires + 250);
+    } catch {
+        $('#qr').hidden = true; $('#qr-msg').hidden = false; $('#qr-msg').textContent = 'QR unavailable. Retrying…';
+        qrTimer = setTimeout(loadQr, 5000);
+    }
+}
+setInterval(() => { if (qrLeft > 0) $('#qr-sec').textContent = --qrLeft; }, 1000);
+loadQr();

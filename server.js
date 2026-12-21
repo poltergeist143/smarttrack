@@ -115,20 +115,69 @@ app.delete('/api/users/:id', auth('hr', 'admin'), h(async (req, res) => {
   u ? res.json({ id }) : fail(404, 'User not found.');
 }));
 
-app.post('/api/clock/in', auth('employee', 'hr'), h(async (req, res) => {
-  const { lat, lng } = req.body;
+// Dynamic QR: token = 30 s time slot + HMAC. Valid for its slot and the next one (30–60 s).
+const QR_STEP = 30e3, qrUsed = new Set(); // shortcut: single-use list is in memory and resets on restart (tokens last ≤60 s); use a table if you run several servers
+const qrSig = w => crypto.createHmac('sha256', JWT_SECRET).update('qr' + w).digest('base64url').slice(0, 22);
+function qrCheck(token, uid) {
+  const [w, sig = ''] = String(token || '').split('.'), age = Math.floor(Date.now() / QR_STEP) - +w;
+  if (!/^\d+$/.test(w) || !/^[\w-]{22}$/.test(sig) || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(qrSig(w)))) fail(400, 'Invalid QR code. Scan the code on the screen again.');
+  if (age < 0 || age > 1) fail(400, 'This QR code has expired. Scan the new one on the screen.');
+  if (qrUsed.has(uid + ':' + w)) fail(409, 'You already used this QR code.');
+  return uid + ':' + w;
+}
+app.get('/api/qr', (req, res) => { // public: the landing page shows it before anyone signs in
+  const w = Math.floor(Date.now() / QR_STEP);
+  res.set('Cache-Control', 'no-store').json({ token: w + '.' + qrSig(w), expires: (w + 1) * QR_STEP - Date.now() });
+});
+
+async function checkSite(lat, lng) { // the nearest site, or an error if the phone is outside every geofence
   if (typeof lat !== 'number' || typeof lng !== 'number' || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail(400, 'Location is required.');
   const best = (await q('SELECT id, name, lat, lng, radius FROM sites')).map(s => ({ s, d: metres(lat, lng, s.lat, s.lng) })).sort((a, b) => a.d - b.d)[0];
   if (best.d > best.s.radius) fail(403, `You are ${best.d >= 1000 ? (best.d / 1000).toFixed(1) + ' km' : Math.round(best.d) + ' m'} from ${best.s.name} (limit ${best.s.radius} m).`);
-  const { date, min } = nowLocal();
+  return best;
+}
+async function clockIn(uid, lat, lng) {
+  const best = await checkSite(lat, lng), { date, min } = nowLocal();
   const [r] = await q(`INSERT INTO attendance (user_id, date, clock_in, site_id, distance, status) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id, date) DO NOTHING RETURNING ${ATT}`,
-    [req.user.id, date, min, best.s.id, Math.round(best.d), min > GRACE ? 'late' : 'present']);
-  r ? res.json(r) : fail(409, 'You already clocked in today.');
-}));
-app.post('/api/clock/out', auth('employee', 'hr'), h(async (req, res) => {
+    [uid, date, min, best.s.id, Math.round(best.d), min > GRACE ? 'late' : 'present']);
+  return r || fail(409, 'You already clocked in today.');
+}
+async function clockOut(uid) {
   const { date, min } = nowLocal();
-  const [r] = await q(`UPDATE attendance SET clock_out = $3 WHERE user_id = $1 AND date = $2 AND clock_out IS NULL RETURNING ${ATT}`, [req.user.id, date, min]);
-  r ? res.json(r) : fail(409, 'You are not clocked in, or already clocked out.');
+  const [r] = await q(`UPDATE attendance SET clock_out = $3 WHERE user_id = $1 AND date = $2 AND clock_out IS NULL RETURNING ${ATT}`, [uid, date, min]);
+  return r || fail(409, 'You are not clocked in, or already clocked out.');
+}
+app.post('/api/clock/in', auth('employee', 'hr'), h(async (req, res) => res.json(await clockIn(req.user.id, req.body.lat, req.body.lng))));
+app.post('/api/clock/out', auth('employee', 'hr'), h(async (req, res) => res.json(await clockOut(req.user.id))));
+
+// Only approved phones may confirm a QR sign in/out. An unknown phone is saved as "pending" for HR to approve.
+// The phone id is a random value the browser keeps in localStorage; it is not a hardware id, and clearing site data makes the phone new again.
+async function checkDevice(uid, device, label) {
+  if (!/^[\w-]{16,64}$/.test(String(device))) fail(403, 'Device is not recognized.');
+  const [d] = await q(`INSERT INTO devices (user_id, device_id, label) VALUES ($1,$2,$3) ON CONFLICT (user_id, device_id) DO UPDATE SET label = devices.label RETURNING approved`,
+    [uid, device, String(label || 'Phone').slice(0, 80)]);
+  if (!d.approved) fail(403, 'Device is not recognized. Ask HR to register this phone, then scan again.');
+}
+app.post('/api/clock/qr', auth('employee', 'hr'), h(async (req, res) => {
+  const { token, action, lat, lng, device, label } = req.body, key = qrCheck(token, req.user.id);
+  if (action !== 'in' && action !== 'out') fail(400, 'Choose sign in or sign out.');
+  await checkDevice(req.user.id, device, label);
+  const r = action === 'in' ? await clockIn(req.user.id, lat, lng) : (await checkSite(lat, lng), await clockOut(req.user.id));
+  qrUsed.add(key); setTimeout(() => qrUsed.delete(key), 2 * QR_STEP); // only burn the token once it worked
+  res.json(r);
+}));
+
+// HR and admin manage phones. Nobody can approve or remove their own phone, so HR's phones need an admin.
+app.get('/api/devices', auth('hr', 'admin'), h(async (req, res) =>
+  res.json(await q(`SELECT d.id, d.user_id AS "user", u.name, u.dept, d.label, d.approved, to_char(d.created_at, 'YYYY-MM-DD HH24:MI') AS at FROM devices d JOIN users u ON u.id = d.user_id
+    WHERE u.active ${req.user.role === 'admin' ? '' : "AND u.role <> 'admin'"} ORDER BY d.approved, d.created_at DESC`))));
+app.patch('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
+  const [d] = await q('UPDATE devices SET approved = true WHERE id = $1 AND user_id <> $2 RETURNING id', [+req.params.id, req.user.id]);
+  d ? res.json(d) : fail(404, 'Device not found.');
+}));
+app.delete('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
+  const [d] = await q('DELETE FROM devices WHERE id = $1 AND user_id <> $2 RETURNING id', [+req.params.id, req.user.id]);
+  d ? res.json(d) : fail(404, 'Device not found.');
 }));
 
 // Employees get only their own rows. HR/admin get all staff, last 120 days unless ?from=YYYY-MM-DD is given.
