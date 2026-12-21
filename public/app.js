@@ -461,14 +461,64 @@
       document.body.append(m)
     }
     let DEVS = [];
-    async function loadDevices() {
-      try {
-        const rows = DEVS = await api('/api/devices');
-        $('#dv-body').innerHTML = rows.map(d => `<tr><td><div class="who"><div><b>${esc(d.name)}</b><small>${esc(d.dept)} · ${ROLES[d.role]}</small></div></div></td><td>${esc(d.label)}</td><td>${esc(d.at)}</td>
+    function renderDevRows() { // the Devices page table, when it is open
+      const b = $('#dv-body'); if (!b) return;
+      b.innerHTML = DEVS.map(d => `<tr><td><div class="who"><div><b>${esc(d.name)}</b><small>${esc(d.dept)} · ${ROLES[d.role]}</small></div></div></td><td>${esc(d.label)}</td><td>${esc(d.at)}</td>
  <td>${d.approved ? '<span class="chip c-ok">Approved</span>' : '<span class="chip c-warn">Pending</span>'}</td>
  <td>${d.user === ME ? '' : `<div class="row wrap">${d.approved ? '' : `<button class="btn ok" onclick="devSet(${d.id},1)">Approve</button>`}${ROLE === 'admin' ? `<button class="btn ghost" onclick="devEdit(${d.id})">Edit</button>` : ''}<button class="btn ghost" onclick="devSet(${d.id})">Remove</button></div>`}</td></tr>`).join('') || '<tr><td colspan="5">No phones yet.</td></tr>'
-      } catch (e) { toast(esc(e.message), 'bad') }
     }
+    async function loadDevices(quiet) { // also the source of the bell: new pending phones raise a notification
+      try {
+        DEVS = await api('/api/devices');
+        const now = new Set(DEVS.filter(d => !d.approved).map(d => d.id));
+        if (pend) DEVS.filter(d => !d.approved && !pend.has(d.id)).forEach(d => { unread++; toast(`${esc(d.name)} registered a new phone (${esc(d.label)}). It is waiting for ${ROLE === 'admin' ? 'approval' : 'your approval'}.`, 'warn') });
+        pend = now; renderDevRows(); bell()
+      } catch (e) { if (!quiet) toast(esc(e.message), 'bad') }
+    }
+
+    /* ---------- Live updates and notifications (HR + Admin) ---------- */
+    let pend = null, events = [], unread = 0; // pend = ids of phones waiting for approval at the last check (null before the first one)
+    const curView = () => NAV.some(n => n[0] === location.hash.slice(1)) ? location.hash.slice(1) : NAV[0][0];
+    function bell() {
+      const d = $('.icon-btn .dotb'); if (d) d.style.display = (pend && pend.size) || unread ? '' : 'none';
+      notifFill()
+    }
+    function notifFill() {
+      const p = $('#notif'); if (!p) return;
+      if (ROLE === 'employee') return p.innerHTML = '<h3>Notifications</h3><p class="sub">You are all caught up.</p>';
+      const wait = DEVS.filter(d => !d.approved);
+      p.innerHTML = `<h3>Notifications</h3><h4>Phones waiting for approval · ${wait.length}</h4>
+ ${wait.map(d => `<div class="nrow"><div class="flex-1"><b>${esc(d.name)}</b><small>${esc(d.label)} · ${esc(d.at)}${d.role === 'hr' ? ' · HR' : ''}</small></div><button class="btn ok" onclick="devSet(${d.id},1)">Approve</button></div>`).join('') || '<p class="sub">Nothing waiting.</p>'}
+ <h4>Recent time in / out</h4>
+ ${events.map(e => `<div class="nrow"><div class="flex-1"><b>${esc(e.name)}</b><small>Timed ${e.kind} at ${T(e.at)}${e.late ? ' · late' : ''}${e.where ? ' · ' + esc(e.where) : ''}</small></div></div>`).join('') || '<p class="sub">No activity yet.</p>'}`
+    }
+    function toggleNotif() {
+      const old = $('#notif'); if (old) return old.remove();
+      const p = document.createElement('div'); p.id = 'notif'; p.className = 'notif'; document.body.append(p);
+      unread = 0; bell();
+      const away = e => { if (!p.contains(e.target) && !e.target.closest('.icon-btn')) { p.remove(); document.removeEventListener('click', away) } };
+      setTimeout(() => document.addEventListener('click', away))
+    }
+    async function loadToday() { // today's time in/out for all staff; refreshes whatever is on screen when something changed
+      const rows = await api('/api/attendance?from=' + TODAY), sig = a => JSON.stringify(a.slice().sort((x, y) => x.emp - y.emp));
+      const old = new Map(ATT.filter(r => r.date === TODAY).map(r => [r.emp, r]));
+      if (sig(rows) === sig([...old.values()])) return;
+      if (rows.some(r => !eById(r.emp))) { USERS.splice(0, USERS.length, ...await api('/api/users')); refreshEmp() } // someone new clocked in
+      const fresh = [];
+      rows.forEach(r => { const o = old.get(r.emp); if (!o) fresh.push([r, 'in']); else if (o.out == null && r.out != null) fresh.push([r, 'out']) });
+      for (let i = ATT.length; i--;) if (ATT[i].date === TODAY) ATT.splice(i, 1);
+      ATT.push(...rows); mine = recOf(ME, TODAY);
+      const evs = fresh.filter(([r]) => r.emp !== ME && eById(r.emp)), msg = ([r, kind]) => {
+        const late = kind === 'in' && r.status === 'late'; events.unshift({ name: eById(r.emp).name, kind, late, at: kind === 'in' ? r.inn : r.out, where: r.site ? siteOf(r.site)?.name || '' : 'Remote' });
+        if (evs.length <= 3) toast(`${esc(eById(r.emp).name)} timed ${kind} at ${T(kind === 'in' ? r.inn : r.out)}${late ? ' (late)' : ''}.`, late ? 'warn' : 'info')
+      };
+      evs.forEach(msg); if (evs.length > 3) toast(`${evs.length} employees timed in or out.`, 'info');
+      events.length = Math.min(events.length, 15); unread += evs.length;
+      const k = curView(); if (k === 'records') fillRecs(); else if (k === 'dashboard' || k === 'reports') render();
+      bell()
+    }
+    function pollNow() { if (document.hidden) return; loadToday().catch(() => { }); loadDevices(true) }
+
     function devEdit(id) { // admin only
       const d = DEVS.find(x => x.id === id); if (!d) return;
       const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
@@ -539,5 +589,6 @@
     function tick() { const n = new Date(), t = n.toLocaleTimeString('en-GB'); $('#topclock').innerHTML = ic('clock') + `<span>${t}</span>`; const b = $('#bc'); if (b) b.textContent = t }
     const qrTok = (location.hash.match(/^#qr=([\w.-]+)$/) || [])[1]; if (qrTok) history.replaceState(null, '', '#checkin');
     addEventListener('hashchange', render); setInterval(tick, 1000); render(); if (qrTok) qrClockIn(qrTok);
+    bell(); if (ROLE !== 'employee') { loadDevices(true); setInterval(pollNow, 5000); document.addEventListener('visibilitychange', pollNow) } // HR + admin: live attendance and phone requests
 
   

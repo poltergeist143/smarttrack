@@ -94,7 +94,7 @@ let qrTimer, qrLeft = 0;
 async function loadQr() {
     try {
         const d = await (await fetch('/api/qr', { cache: 'no-store' })).json();
-        const code = qrcode(0, 'M'); code.addData(location.origin + '/index.html#qr=' + d.token); code.make();
+        const code = qrcode(0, 'M'); code.addData(location.origin + '/scan.html#' + d.token); code.make();
         $('#qr').src = code.createDataURL(6); $('#qr').hidden = false; $('#qr-msg').hidden = true;
         qrLeft = Math.ceil(d.expires / 1000);
         clearTimeout(qrTimer); qrTimer = setTimeout(loadQr, d.expires + 250);
