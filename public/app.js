@@ -5,7 +5,7 @@
     const ME = ME_USER.id, ROLE = ME_USER.role, NAME = ME_USER.name;
     const siteOf = id => SITES.find(s => s.id === id);
 
-    const IC = { dash: 'table-columns', me: 'user', clock: 'clock', list: 'list-check', users: 'users', pin: 'location-dot', chart: 'chart-line', menu: 'bars', search: 'magnifying-glass', dl: 'download', check: 'check', alert: 'triangle-exclamation', bell: 'bell', x: 'xmark', nav: 'location-arrow', plus: 'user-plus', phone: 'mobile-screen' };
+    const IC = { dash: 'table-columns', me: 'user', clock: 'clock', list: 'list-check', users: 'users', pin: 'location-dot', chart: 'chart-line', menu: 'bars', search: 'magnifying-glass', dl: 'download', check: 'check', alert: 'triangle-exclamation', bell: 'bell', x: 'xmark', nav: 'location-arrow', plus: 'user-plus', phone: 'mobile-screen', key: 'key' };
     const ic = n => `<i class="fa-solid fa-${IC[n]}"></i>`;
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     // Random id this browser keeps, so the server can tell which phone is confirming a QR sign in/out
@@ -196,6 +196,7 @@
  <div id="verdict">${v ? (v.ok ? `<div class="banner c-ok">${ic('check')}<div><b>Location verified</b>You are ${Math.round(v.d)} m from ${v.s.name} (limit ${v.s.r} m).</div></div>`
           : `<div class="banner c-bad">${ic('alert')}<div><b>Outside allowed area</b>You are ${v.d >= 1000 ? (v.d / 1000).toFixed(1) + ' km' : Math.round(v.d) + ' m'} from the nearest site, ${v.s.name} (limit ${v.s.r} m).</div></div>`)
           : `<div class="banner c-info">${ic('pin')}<div><b>Verify your location</b>Allow GPS access, or pick a demo position, to enable clocking in.</div></div>`}</div>
+ <div id="devbox"></div>
  <div class="row wrap"><button class="btn ghost" onclick="detect()">${ic('nav')} Detect my location</button>
  ${ALLOW_SIM ? `<div class="field">${ic('pin')}<select id="sim" onchange="simulate(this.value)"><option value="">Simulate position…</option>${Object.entries(PRESETS).map(([k, x]) => `<option value="${k}">${x[0]}</option>`).join('')}</select></div>` : ''}</div>
  <div class="mt-[18px] row wrap"><button class="btn ok lg" ${v && v.ok && !has ? '' : 'disabled'} onclick="clock('in')">${ic('check')} Clock in</button>
@@ -230,20 +231,46 @@
       navigator.geolocation.getCurrentPosition(p => { pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, src: 'Device GPS' }; render(); qrChoose(token) },
         e => toast('Location unavailable (' + esc(e.message) + '). Allow location access, then scan again.', 'warn'), { enableHighAccuracy: true, timeout: 10000 })
     }
-    function qrChoose(token) { // green Sign in / red Sign out, then a confirmation step
+    function qrChoose(token) { // green Time in / red Time out, then a confirmation step
       const m = document.createElement('div'); m.className = 'modal';
-      const show = h => m.innerHTML = `<div class="card">${h}</div>`, bt = (a, c, t) => `<button class="btn ${c} lg" data-a="${a}">${t}</button>`;
-      const pick = () => show(`<h3>Sign in or out</h3><p class="sub">${esc(NAME)}</p><div class="row wrap">${bt('in', 'ok', ic('check') + ' Sign in')}${bt('out', 'bad', ic('x') + ' Sign out')}</div><div class="mt-3">${bt('x', 'ghost', 'Cancel')}</div>`);
+      const show = h => m.innerHTML = `<div class="card">${h}</div>`, bt = (a, c, t) => `<button class="btn ${c} lg" data-a="${a}">${t}</button>`, approver = ROLE === 'hr' ? 'an admin' : 'HR';
+      const pick = () => show(`<h3>Time in or out</h3><p class="sub">${esc(NAME)}</p><div class="row wrap">${bt('in', 'ok', ic('check') + ' Time in')}${bt('out', 'bad', ic('x') + ' Time out')}</div><div class="mt-3">${bt('x', 'ghost', 'Cancel')}</div>`);
       m.onclick = async e => {
         const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
         if (a === 'x') return m.remove();
         if (a === 'back') return pick();
         if (a === 'chk') { m.remove(); return location.hash = '#checkin' }
-        if (a === 'in' || a === 'out') return show(`<h3>Confirm sign ${a}?</h3><p class="sub">${a === 'in' ? 'Clock in' : 'Clock out'} now.</p><div class="row wrap">${bt('go-' + a, a === 'in' ? 'ok' : 'bad', ic('check') + ' Confirm')}${bt('back', 'ghost', 'Back')}</div>`);
+        if (a === 'reg') {
+          try { await api('/api/devices/request', { device: DEVICE, label: DEVICE_LABEL }); show(`<h3>Request sent</h3><p class="sub">Wait for ${approver} to approve this phone, then scan again.</p>${bt('x', 'ghost', 'Close')}`) }
+          catch (err) { toast(esc(err.message), 'bad') }
+          return
+        }
+        if (a === 'in' || a === 'out') return show(`<h3>Confirm time ${a}?</h3><p class="sub">Time ${a} now.</p><div class="row wrap">${bt('go-' + a, a === 'in' ? 'ok' : 'bad', ic('check') + ' Confirm')}${bt('back', 'ghost', 'Back')}</div>`);
         const err = await clock(a.slice(3), token); // go-in / go-out
-        err ? show(`<h3>Could not sign ${a.slice(3)}</h3><p class="sub">${esc(err)}</p><div class="row wrap">${/not recognized/.test(err) ? bt('chk', 'ok', ic('nav') + ' Go to Check In / Out') : ''}${bt('x', 'ghost', 'Close')}</div>`) : m.remove()
+        if (!err) return m.remove();
+        const unknown = /not recognized/.test(err), st = unknown ? await devStatus().catch(() => ({ total: 1 })) : null;
+        show(`<h3>Could not time ${a.slice(3)}</h3><p class="sub">${esc(err)}</p><div class="row wrap">${unknown ? bt('reg', st.total ? 'ghost' : 'ok', ic('plus') + ' Register this device') : ''}${unknown ? bt('chk', 'ghost', ic('nav') + ' Check In / Out page') : ''}${bt('x', 'ghost', 'Close')}</div>`)
       };
       pick(); document.body.append(m)
+    }
+
+    // This phone's registration status. total = how many phones the account has ever asked for (0 means first time).
+    const devStatus = () => api('/api/devices/status?device=' + encodeURIComponent(DEVICE));
+    async function regDevice() {
+      try { await api('/api/devices/request', { device: DEVICE, label: DEVICE_LABEL }); toast('Request sent. Wait for ' + (ROLE === 'hr' ? 'an admin' : 'HR') + ' to approve this phone.') }
+      catch (e) { toast(esc(e.message), 'bad') }
+      loadDevBox()
+    }
+    async function loadDevBox() { // fills the phone card on the Check In / Out page
+      const b = $('#devbox'); if (!b) return;
+      try {
+        const d = await devStatus(), by = ROLE === 'hr' ? 'An admin' : 'HR';
+        if ($('#devbox') !== b) return; // page changed while loading
+        b.innerHTML = d.status === 'approved' ? `<div class="banner c-ok">${ic('check')}<div><b>This phone is registered</b>You can time in and out by scanning the QR code.</div></div>`
+          : d.status === 'pending' ? `<div class="banner c-info">${ic('clock')}<div><b>Waiting for approval</b>${by} must approve this phone before you can use the QR code.</div></div>`
+          : `<div class="banner c-info">${ic('pin')}<div><b>This phone is not registered</b>Register it to time in and out by scanning the QR code.</div></div>
+ <button class="btn ${d.total ? 'ghost' : 'ok'}" onclick="regDevice()">${ic('plus')} Register this device</button>`
+      } catch { }
     }
 
     // HR + Admin: every employee's clock-ins with date, time and lateness
@@ -282,7 +309,7 @@
  ${Object.values(uf).some(Boolean) ? `<button class="btn ghost" onclick="uf={title:'',dept:'',site:'',role:''};render()">${ic('x')} Clear</button>` : ''}</div>
  <div class="tw"><table><thead><tr><th>User</th><th>Job title</th><th>Department</th><th>Site</th><th>System role</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><div class="who">${av(u, 36)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div></td><td>${esc(u.title)}</td><td>${esc(u.dept)}</td><td>${esc(siteOf(u.site)?.name || '—')}</td>
  <td>${admin ? `<div class="field sm"><select ${u.id === ME ? 'disabled title="You cannot change your own role"' : ''} onchange="setRole(${u.id},this.value)">${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : roleChip(u.role)}</td>
- <td>${u.id !== ME && (admin || u.role === 'employee') ? `<button class="btn ghost" onclick="delUser(${u.id})">${ic('x')} Delete</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">No users match these filters.</td></tr>'}</tbody></table></div></div>`
+ <td>${u.id !== ME && (admin || u.role === 'employee') ? `<div class="row wrap"><button class="btn ghost" onclick="resetPw(${u.id})">${ic('key')} Reset password</button><button class="btn ghost" onclick="delUser(${u.id})">${ic('x')} Delete</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">No users match these filters.</td></tr>'}</tbody></table></div></div>`
     };
     function userForm() {
       const admin = ROLE === 'admin', m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
@@ -323,6 +350,21 @@
       m.querySelector('form').onsubmit = async e => {
         e.preventDefault();
         try { await api('/api/users/' + id, { password: new FormData(e.target).get('password') }, 'DELETE'); USERS.splice(USERS.indexOf(u), 1); refreshEmp(); m.remove(); toast(`${esc(u.name)} deleted.`); render() }
+        catch (err) { toast(esc(err.message), 'bad') }
+      };
+      document.body.append(m); m.querySelector('input').focus()
+    }
+
+    function resetPw(id) {
+      const u = USERS.find(x => x.id === id); if (!u) return;
+      const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
+      m.innerHTML = `<form class="card" autocomplete="off"><h3>Reset password for ${esc(u.name)}</h3><p class="sub">Give them the new password. They can sign in with it right away.</p>
+ <label>New password</label><div class="field"><input name="newPassword" type="text" required minlength="8" maxlength="72" placeholder="At least 8 characters"></div>
+ <label>Your password</label><div class="field"><input name="password" type="password" required placeholder="Confirm with your own password" autocomplete="current-password"></div>
+ <div class="row mt-3"><button class="btn" type="submit">${ic('check')} Reset password</button><button type="button" class="btn ghost" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`;
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        try { await api('/api/users/' + id + '/password', { newPassword: f.get('newPassword'), password: f.get('password') }); m.remove(); toast(`Password reset for ${esc(u.name)}.`) }
         catch (err) { toast(esc(err.message), 'bad') }
       };
       document.body.append(m); m.querySelector('input').focus()
@@ -402,7 +444,7 @@
     };
 
     // HR + Admin: phones allowed to confirm a QR sign in or sign out
-    V.devices = () => `<div class="card"><div class="row wrap between"><div><h3>Registered phones</h3><p class="sub">Only approved phones can confirm a QR sign in or sign out. A phone that scans for the first time appears here as pending.</p></div>
+    V.devices = () => `<div class="card"><div class="row wrap between"><div><h3>Registered phones</h3><p class="sub">Only approved phones can confirm a QR sign in or sign out. Employees ask to register their phone from the QR screen or the Check In page, and it appears here as pending. HR approves employees' phones; an admin approves HR's.</p></div>
  <button class="btn" onclick="devForm()">${ic('phone')} Register this device</button></div>
  <div class="tw"><table><thead><tr><th>Employee</th><th>Phone</th><th>Requested</th><th>Status</th><th></th></tr></thead><tbody id="dv-body"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></div>`;
     function devForm() {
@@ -418,16 +460,31 @@
       };
       document.body.append(m)
     }
+    let DEVS = [];
     async function loadDevices() {
       try {
-        const rows = await api('/api/devices');
-        $('#dv-body').innerHTML = rows.map(d => `<tr><td><div class="who"><div><b>${esc(d.name)}</b><small>${esc(d.dept)}</small></div></div></td><td>${esc(d.label)}</td><td>${esc(d.at)}</td>
+        const rows = DEVS = await api('/api/devices');
+        $('#dv-body').innerHTML = rows.map(d => `<tr><td><div class="who"><div><b>${esc(d.name)}</b><small>${esc(d.dept)} · ${ROLES[d.role]}</small></div></div></td><td>${esc(d.label)}</td><td>${esc(d.at)}</td>
  <td>${d.approved ? '<span class="chip c-ok">Approved</span>' : '<span class="chip c-warn">Pending</span>'}</td>
- <td>${d.user === ME ? '' : `${d.approved ? '' : `<button class="btn ok" onclick="devSet(${d.id},1)">Approve</button> `}<button class="btn ghost" onclick="devSet(${d.id})">Remove</button>`}</td></tr>`).join('') || '<tr><td colspan="5">No phones yet.</td></tr>'
+ <td>${d.user === ME ? '' : `<div class="row wrap">${d.approved ? '' : `<button class="btn ok" onclick="devSet(${d.id},1)">Approve</button>`}${ROLE === 'admin' ? `<button class="btn ghost" onclick="devEdit(${d.id})">Edit</button>` : ''}<button class="btn ghost" onclick="devSet(${d.id})">Remove</button></div>`}</td></tr>`).join('') || '<tr><td colspan="5">No phones yet.</td></tr>'
       } catch (e) { toast(esc(e.message), 'bad') }
     }
-    async function devSet(id, ok) {
-      try { await api('/api/devices/' + id, undefined, ok ? 'PATCH' : 'DELETE') } catch (e) { toast(esc(e.message), 'bad') }
+    function devEdit(id) { // admin only
+      const d = DEVS.find(x => x.id === id); if (!d) return;
+      const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
+      m.innerHTML = `<form class="card" autocomplete="off"><h3>Edit device</h3><p class="sub">${esc(d.name)} · ${ROLES[d.role]}</p>
+ <label>Device name</label><div class="field"><input name="label" required maxlength="80" value="${esc(d.label)}"></div>
+ <label>Status</label><div class="field"><select name="approved"><option value="1" ${d.approved ? 'selected' : ''}>Approved</option><option value="0" ${d.approved ? '' : 'selected'}>Pending</option></select></div>
+ <div class="row mt-3"><button class="btn" type="submit">${ic('check')} Save</button><button type="button" class="btn ghost" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`;
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        try { await api('/api/devices/' + id, { label: f.get('label'), approved: f.get('approved') === '1' }, 'PATCH'); m.remove(); toast('Device updated.'); loadDevices() }
+        catch (err) { toast(esc(err.message), 'bad') }
+      };
+      document.body.append(m)
+    }
+    async function devSet(id, ok) { // ok: approve, otherwise remove
+      try { await api('/api/devices/' + id, ok ? { approved: true } : undefined, ok ? 'PATCH' : 'DELETE') } catch (e) { toast(esc(e.message), 'bad') }
       loadDevices()
     }
 
@@ -477,7 +534,7 @@
       document.body.classList.remove('menu'); document.title = `${n[3]} · SMARTTRACK`; $('#title').textContent = n[3];
       document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === k));
       $('#view').innerHTML = V[k](); $('#view').style.animation = 'none'; $('#view').offsetHeight; $('#view').style.animation = '';
-      document.querySelectorAll('[data-to]').forEach(countUp); if (k === 'records') bindRecords(); if (k === 'devices') loadDevices(); tick()
+      document.querySelectorAll('[data-to]').forEach(countUp); if (k === 'records') bindRecords(); if (k === 'devices') loadDevices(); if (k === 'checkin') loadDevBox(); tick()
     }
     function tick() { const n = new Date(), t = n.toLocaleTimeString('en-GB'); $('#topclock').innerHTML = ic('clock') + `<span>${t}</span>`; const b = $('#bc'); if (b) b.textContent = t }
     const qrTok = (location.hash.match(/^#qr=([\w.-]+)$/) || [])[1]; if (qrTok) history.replaceState(null, '', '#checkin');

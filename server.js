@@ -116,6 +116,16 @@ app.delete('/api/users/:id', auth('hr', 'admin'), h(async (req, res) => {
   u ? res.json({ id }) : fail(404, 'User not found.');
 }));
 
+// HR can reset an employee's password; an admin can reset anyone's. The caller confirms with their own password.
+app.post('/api/users/:id/password', auth('hr', 'admin'), h(async (req, res) => {
+  const pw = String(req.body.newPassword ?? '');
+  if (pw.length < 8 || pw.length > 72) fail(400, 'Password must be 8–72 characters.');
+  const [me] = await q('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  if (!(await bcrypt.compare(String(req.body.password || ''), me.password_hash))) fail(403, 'Wrong password.');
+  const [u] = await q(`UPDATE users SET password_hash = $1 WHERE id = $2 AND active ${req.user.role === 'admin' ? '' : "AND role = 'employee'"} RETURNING id`, [await bcrypt.hash(pw, 10), +req.params.id]);
+  u ? res.json({ id: u.id }) : fail(404, 'User not found.');
+}));
+
 // Dynamic QR: token = 30 s time slot + HMAC. Valid for its slot and the next one (30–60 s).
 const QR_STEP = 30e3, qrUsed = new Set(); // shortcut: single-use list is in memory and resets on restart (tokens last ≤60 s); use a table if you run several servers
 const qrSig = w => crypto.createHmac('sha256', JWT_SECRET).update('qr' + w).digest('base64url').slice(0, 22);
@@ -151,34 +161,53 @@ async function clockOut(uid) {
 app.post('/api/clock/in', auth('employee', 'hr'), h(async (req, res) => res.json(await clockIn(req.user.id, req.body.lat, req.body.lng))));
 app.post('/api/clock/out', auth('employee', 'hr'), h(async (req, res) => res.json(await clockOut(req.user.id))));
 
-// Only approved phones may confirm a QR sign in/out. An unknown phone is saved as "pending" for HR to approve.
+// Only approved phones may confirm a QR time in/out. The employee asks to register a phone; HR approves employees' phones, an admin approves HR's.
 // The phone id is a random value the browser keeps in localStorage; it is not a hardware id, and clearing site data makes the phone new again.
 const DEVICE_ID = /^[\w-]{16,64}$/;
-async function checkDevice(uid, device, label) {
-  if (!DEVICE_ID.test(String(device))) fail(403, 'Device not recognized. Please sign in via password on the Check In / Out page, or ask HR to register this phone.');
-  const [d] = await q(`INSERT INTO devices (user_id, device_id, label) VALUES ($1,$2,$3) ON CONFLICT (user_id, device_id) DO UPDATE SET label = devices.label RETURNING approved`,
-    [uid, device, String(label || 'Phone').slice(0, 80)]);
-  if (!d.approved) fail(403, 'Device not recognized. Please sign in via password on the Check In / Out page, or ask HR to register this phone.');
+async function checkDevice(user, device) {
+  if (!DEVICE_ID.test(String(device))) fail(403, 'Device not recognized.');
+  const [d] = await q('SELECT approved FROM devices WHERE user_id = $1 AND device_id = $2', [user.id, device]);
+  if (!d) fail(403, 'Device not recognized. Register this device and wait for approval, or time in from the Check In / Out page.');
+  if (!d.approved) fail(403, `This phone is waiting for approval from ${user.role === 'hr' ? 'an admin' : 'HR'}.`);
 }
 app.post('/api/clock/qr', auth('employee', 'hr'), h(async (req, res) => {
-  const { token, action, lat, lng, device, label } = req.body, key = qrCheck(token, req.user.id);
-  if (action !== 'in' && action !== 'out') fail(400, 'Choose sign in or sign out.');
-  await checkDevice(req.user.id, device, label);
+  const { token, action, lat, lng, device } = req.body, key = qrCheck(token, req.user.id);
+  if (action !== 'in' && action !== 'out') fail(400, 'Choose time in or time out.');
+  await checkDevice(req.user, device);
   const r = action === 'in' ? await clockIn(req.user.id, lat, lng) : (await checkSite(lat, lng), await clockOut(req.user.id));
   qrUsed.add(key); setTimeout(() => qrUsed.delete(key), 2 * QR_STEP); // only burn the token once it worked
   res.json(r);
 }));
 
-// HR and admin manage phones. Nobody can approve or remove their own phone, so HR's phones need an admin.
+// The signed-in employee/HR asks to register the phone they are holding, and can see where that stands.
+app.post('/api/devices/request', auth('employee', 'hr'), h(async (req, res) => {
+  const { device, label } = req.body;
+  if (!DEVICE_ID.test(String(device))) fail(400, 'This browser has no device id yet. Reload the page and try again.');
+  const [{ n }] = await q('SELECT count(*)::int AS n FROM devices WHERE user_id = $1 AND NOT approved', [req.user.id]);
+  if (n >= 5) fail(429, 'You already have several requests waiting. Ask for them to be approved or removed first.');
+  await q('INSERT INTO devices (user_id, device_id, label) VALUES ($1,$2,$3) ON CONFLICT (user_id, device_id) DO NOTHING', [req.user.id, device, String(label || 'Phone').slice(0, 80)]);
+  res.status(201).json({ ok: true });
+}));
+app.get('/api/devices/status', auth('employee', 'hr'), h(async (req, res) => {
+  const rows = await q('SELECT device_id, approved FROM devices WHERE user_id = $1', [req.user.id]), d = rows.find(r => r.device_id === req.query.device);
+  res.json({ status: d ? (d.approved ? 'approved' : 'pending') : 'none', total: rows.length }); // total 0 = first phone ever
+}));
+
+// HR manages employees' phones; an admin manages everyone's. Nobody can change their own phones.
+const ownerScope = u => u.role === 'admin' ? '' : "AND role = 'employee'";
 app.get('/api/devices', auth('hr', 'admin'), h(async (req, res) =>
-  res.json(await q(`SELECT d.id, d.user_id AS "user", u.name, u.dept, d.label, d.approved, to_char(d.created_at, 'YYYY-MM-DD HH24:MI') AS at FROM devices d JOIN users u ON u.id = d.user_id
-    WHERE u.active ${req.user.role === 'admin' ? '' : "AND u.role <> 'admin'"} ORDER BY d.approved, d.created_at DESC`))));
-app.patch('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
-  const [d] = await q('UPDATE devices SET approved = true WHERE id = $1 AND user_id <> $2 RETURNING id', [+req.params.id, req.user.id]);
+  res.json(await q(`SELECT d.id, d.user_id AS "user", u.name, u.dept, u.role, d.label, d.approved, to_char(d.created_at, 'YYYY-MM-DD HH24:MI') AS at FROM devices d JOIN users u ON u.id = d.user_id
+    WHERE u.active ${ownerScope(req.user).replace('role', 'u.role')} ORDER BY d.approved, d.created_at DESC`))));
+app.patch('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => { // approve (HR + admin); an admin can also rename or set the status back
+  const b = req.body, label = b.label === undefined ? null : String(b.label).trim().slice(0, 80);
+  if (b.label !== undefined && (req.user.role !== 'admin' || !label)) fail(403, 'Only an admin can edit a device name.');
+  if (b.approved !== undefined && typeof b.approved !== 'boolean') fail(400, 'Invalid status.');
+  const [d] = await q(`UPDATE devices SET approved = COALESCE($1, approved), label = COALESCE($2, label) WHERE id = $3 AND user_id <> $4 AND user_id IN (SELECT id FROM users WHERE active ${ownerScope(req.user)}) RETURNING id`,
+    [b.approved ?? null, label, +req.params.id, req.user.id]);
   d ? res.json(d) : fail(404, 'Device not found.');
 }));
 app.delete('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
-  const [d] = await q('DELETE FROM devices WHERE id = $1 AND user_id <> $2 RETURNING id', [+req.params.id, req.user.id]);
+  const [d] = await q(`DELETE FROM devices WHERE id = $1 AND user_id <> $2 AND user_id IN (SELECT id FROM users WHERE active ${ownerScope(req.user)}) RETURNING id`, [+req.params.id, req.user.id]);
   d ? res.json(d) : fail(404, 'Device not found.');
 }));
 app.post('/api/devices', auth('hr', 'admin'), h(async (req, res) => { // registers the browser the caller is using for another account
