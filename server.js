@@ -91,6 +91,7 @@ app.post('/api/users', auth('hr', 'admin'), h(async (req, res) => {
   try {
     const [u] = await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id, since) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${USER}`,
       [s('name'), email, await bcrypt.hash(pw, 10), role, s('title'), s('dept'), +b.site, nowLocal().date]);
+    if (DEVICE_ID.test(String(b.device))) await q(`INSERT INTO devices (user_id, device_id, label, approved) VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING`, [u.id, b.device, String(b.label || 'Phone').slice(0, 80)]);
     res.status(201).json(u);
   } catch (e) { fail(e.code === '23505' ? 409 : e.code === '23503' ? 400 : 500, e.code === '23505' ? 'That email is already in use.' : e.code === '23503' ? 'Unknown site.' : 'Server error.') }
 }));
@@ -152,11 +153,12 @@ app.post('/api/clock/out', auth('employee', 'hr'), h(async (req, res) => res.jso
 
 // Only approved phones may confirm a QR sign in/out. An unknown phone is saved as "pending" for HR to approve.
 // The phone id is a random value the browser keeps in localStorage; it is not a hardware id, and clearing site data makes the phone new again.
+const DEVICE_ID = /^[\w-]{16,64}$/;
 async function checkDevice(uid, device, label) {
-  if (!/^[\w-]{16,64}$/.test(String(device))) fail(403, 'Device is not recognized.');
+  if (!DEVICE_ID.test(String(device))) fail(403, 'Device not recognized. Please sign in via password on the Check In / Out page, or ask HR to register this phone.');
   const [d] = await q(`INSERT INTO devices (user_id, device_id, label) VALUES ($1,$2,$3) ON CONFLICT (user_id, device_id) DO UPDATE SET label = devices.label RETURNING approved`,
     [uid, device, String(label || 'Phone').slice(0, 80)]);
-  if (!d.approved) fail(403, 'Device is not recognized. Ask HR to register this phone, then scan again.');
+  if (!d.approved) fail(403, 'Device not recognized. Please sign in via password on the Check In / Out page, or ask HR to register this phone.');
 }
 app.post('/api/clock/qr', auth('employee', 'hr'), h(async (req, res) => {
   const { token, action, lat, lng, device, label } = req.body, key = qrCheck(token, req.user.id);
@@ -178,6 +180,15 @@ app.patch('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
 app.delete('/api/devices/:id', auth('hr', 'admin'), h(async (req, res) => {
   const [d] = await q('DELETE FROM devices WHERE id = $1 AND user_id <> $2 RETURNING id', [+req.params.id, req.user.id]);
   d ? res.json(d) : fail(404, 'Device not found.');
+}));
+app.post('/api/devices', auth('hr', 'admin'), h(async (req, res) => { // registers the browser the caller is using for another account
+  const { user, device, label } = req.body, uid = +user;
+  if (!DEVICE_ID.test(String(device))) fail(400, 'This browser has no device id yet. Reload the page and try again.');
+  if (uid === req.user.id) fail(400, 'You cannot register a phone for your own account.');
+  const [t] = await q(`SELECT id FROM users WHERE id = $1 AND active AND ${req.user.role === 'admin' ? "role <> 'admin'" : "role = 'employee'"}`, [uid]);
+  if (!t) fail(404, 'User not found.');
+  await q(`INSERT INTO devices (user_id, device_id, label, approved) VALUES ($1,$2,$3,true) ON CONFLICT (user_id, device_id) DO UPDATE SET approved = true`, [uid, device, String(label || 'Phone').slice(0, 80)]);
+  res.status(201).json({ ok: true });
 }));
 
 // Employees get only their own rows. HR/admin get all staff, last 120 days unless ?from=YYYY-MM-DD is given.
