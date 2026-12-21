@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Time in / out · SMARTTRACK</title>
+  <link rel="stylesheet" href="login.css">
+  <style>
+    body { display: grid; place-items: center; padding: 16px; }
+    #card { text-align: center; }
+    .g-title { margin-bottom: 4px; }
+    .btns { display: grid; gap: 12px; margin-top: 18px; }
+    .b { width: 100%; padding: 18px; border-radius: 16px; font-size: 19px; font-weight: 700; color: #fff; cursor: pointer; border: 1px solid; }
+    .b:disabled { opacity: .4; cursor: not-allowed; }
+    .b.in { background: rgba(74, 222, 128, .28); border-color: rgba(74, 222, 128, .6); }
+    .b.out { background: rgba(248, 113, 113, .28); border-color: rgba(248, 113, 113, .6); }
+    .b.alt { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .25); font-size: 16px; padding: 14px; }
+  </style>
+</head>
+
+<body>
+  <div class="glass" id="card"></div>
+  <script>
+    // Opened by scanning the QR code on the landing page. A registered phone is recognised by its device id: no email or password.
+    const $ = s => document.querySelector(s), token = location.hash.slice(1);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const T = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    let device = ''; try { device = localStorage.getItem('smarttrack_device') || '' } catch { }
+    let who = null, pos = null, locErr = '';
+    const card = html => $('#card').innerHTML = html;
+    const btn = (a, c, t, off) => `<button class="b ${c}" data-a="${a}" ${off ? 'disabled' : ''}>${t}</button>`;
+    async function post(path, body) {
+      let r; try { r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) } catch { throw new Error('Cannot reach the server.') }
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.message || 'Request failed.'); return d;
+    }
+    const home = () => card(`<h2 class="g-title">Hi, ${esc(who.name.split(' ')[0])}</h2><p class="g-sub">${pos ? 'Location ready.' : esc(locErr) || 'Checking your location…'}</p>
+      <div class="btns">${btn('in', 'in', 'Time in', !pos)}${btn('out', 'out', 'Time out', !pos)}</div>`);
+    const unknown = () => card(`<h2 class="g-title">Device not recognized</h2><p class="g-sub">Only registered phones can use the QR shortcut. Sign in with your email and password to register this phone. Once it is approved, scanning will work without signing in.</p>
+      <div class="btns"><button class="b in" data-a="login">Sign in with email and password</button></div>`);
+    const done = (title, text, retry) => card(`<h2 class="g-title">${esc(title)}</h2><p class="g-sub">${esc(text)}</p><div class="btns">${retry ? btn('home', 'alt', 'Back') : ''}</div>`);
+
+    $('#card').onclick = async e => {
+      const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+      if (a === 'login') return location.href = 'login.html#qr=' + token; // email + password, then the app continues from the same code
+      if (a === 'home') return home();
+      if (a === 'in' || a === 'out') return card(`<h2 class="g-title">Confirm time ${a}?</h2><p class="g-sub">${esc(who.name)}</p><div class="btns">${btn('go-' + a, a, 'Confirm')}${btn('home', 'alt', 'Back')}</div>`);
+      const action = a.slice(3); card('<h2 class="g-title">Please wait…</h2>');
+      try {
+        const r = await post('/api/device/clock', { token, device, action, lat: pos.lat, lng: pos.lng });
+        done(action === 'in' ? `Timed in at ${T(r.inn)}` : `Timed out at ${T(r.out)}`, action === 'in' && r.status === 'late' ? 'You are marked late.' : 'Thank you. You can close this page.');
+      } catch (err) { done('Could not time ' + action, err.message, !/QR|code/i.test(err.message)) }
+    };
+
+    (async () => {
+      if (!/^[\w.-]+$/.test(token)) return done('Scan the QR code', 'Use your phone camera on the QR code shown on the screen.');
+      try { who = await post('/api/device/whoami', { device }) } catch (e) { return unknown() }
+      home();
+      if (!navigator.geolocation) { locErr = 'Location is not supported on this phone.'; return home() }
+      navigator.geolocation.getCurrentPosition(p => { pos = { lat: p.coords.latitude, lng: p.coords.longitude }; if ($('.btns [data-a=in]')) home() },
+        err => { locErr = 'Location unavailable. Allow location access and scan again.'; if ($('.btns [data-a=in]')) home() }, { enableHighAccuracy: true, timeout: 10000 });
+    })();
+  </script>
+</body>
+
+</html>

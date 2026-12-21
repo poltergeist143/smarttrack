@@ -170,14 +170,29 @@ async function checkDevice(user, device) {
   if (!d) fail(403, 'Device not recognized. Register this device and wait for approval, or time in from the Check In / Out page.');
   if (!d.approved) fail(403, `This phone is waiting for approval from ${user.role === 'hr' ? 'an admin' : 'HR'}.`);
 }
-app.post('/api/clock/qr', auth('employee', 'hr'), h(async (req, res) => {
-  const { token, action, lat, lng, device } = req.body, key = qrCheck(token, req.user.id);
+// One time in/out from a scanned QR: valid code, then the location check. The code is only burned once it worked.
+async function qrPunch(uid, { token, action, lat, lng }) {
+  const key = qrCheck(token, uid);
   if (action !== 'in' && action !== 'out') fail(400, 'Choose time in or time out.');
-  await checkDevice(req.user, device);
-  const r = action === 'in' ? await clockIn(req.user.id, lat, lng) : (await checkSite(lat, lng), await clockOut(req.user.id));
-  qrUsed.add(key); setTimeout(() => qrUsed.delete(key), 2 * QR_STEP); // only burn the token once it worked
-  res.json(r);
+  const r = action === 'in' ? await clockIn(uid, lat, lng) : (await checkSite(lat, lng), await clockOut(uid));
+  qrUsed.add(key); setTimeout(() => qrUsed.delete(key), 2 * QR_STEP);
+  return r;
+}
+app.post('/api/clock/qr', auth('employee', 'hr'), h(async (req, res) => { // signed in with email and password
+  await checkDevice(req.user, req.body.device);
+  res.json(await qrPunch(req.user.id, req.body));
 }));
+
+// Shortcut for registered phones: the phone's approved device id identifies the person, so no email or password is needed.
+// It can only time in/out (with a live QR code, inside the geofence), nothing else. Remove the phone to revoke it.
+// A phone registered for two accounts is ambiguous, so it falls back to email and password.
+async function deviceOwner(device) {
+  if (!DEVICE_ID.test(String(device))) fail(404, 'Device not recognized.');
+  const rows = await q(`SELECT u.id, u.name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.device_id = $1 AND d.approved AND u.active AND u.role <> 'admin'`, [device]);
+  return rows.length === 1 ? rows[0] : fail(404, 'Device not recognized.');
+}
+app.post('/api/device/whoami', h(async (req, res) => res.json({ name: (await deviceOwner(req.body.device)).name })));
+app.post('/api/device/clock', h(async (req, res) => res.json(await qrPunch((await deviceOwner(req.body.device)).id, req.body))));
 
 // The signed-in employee/HR asks to register the phone they are holding, and can see where that stands.
 app.post('/api/devices/request', auth('employee', 'hr'), h(async (req, res) => {
