@@ -100,18 +100,18 @@ app.get('/api/users', auth('hr', 'admin'), h(async (req, res) =>
   res.json(await q(`SELECT ${USER} FROM users WHERE active ${req.user.role === 'admin' ? '' : "AND role <> 'admin'"} ORDER BY name`))));
 
 app.post('/api/users', auth('hr', 'admin'), h(async (req, res) => {
-  const b = req.body, s = k => String(b[k] ?? '').trim(), email = s('email').toLowerCase(), pw = String(b.password ?? '');
+  const b = req.body, s = k => String(b[k] ?? '').trim(), email = s('email').toLowerCase(), temp = tempPassword();
   const role = req.user.role === 'admin' ? s('role') : 'employee'; // HR can only create employees
   if (!/^[\p{L}\p{M} .'’-]{2,60}$/u.test(s('name'))) fail(400, 'Enter a valid name.');
   if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 120) fail(400, 'Enter a valid email address.');
-  if (pw.length < 8 || pw.length > 72) fail(400, 'Password must be 8–72 characters.');
+
   if (!/^[\p{L}\p{N} &.,'/-]{2,60}$/u.test(s('title'))) fail(400, 'Job title has unsupported characters.');
   if (!ROLES.includes(role) || !DEPTS.includes(s('dept'))) fail(400, 'Invalid role or department.');
   try {
     const [u] = await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id, since, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING ${USER}`,
-      [s('name'), email, await bcrypt.hash(pw, 10), role, s('title'), s('dept'), +b.site, nowLocal().date]);
+      [s('name'), email, await bcrypt.hash(temp, 10), role, s('title'), s('dept'), +b.site, nowLocal().date]);
     if (DEVICE_ID.test(String(b.device))) await q(`INSERT INTO devices (user_id, device_id, label, approved) VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING`, [u.id, b.device, String(b.label || 'Phone').slice(0, 80)]);
-    res.status(201).json(u);
+    res.set('Cache-Control', 'no-store').status(201).json({ ...u, temporaryPassword: temp });
   } catch (e) { fail(e.code === '23505' ? 409 : e.code === '23503' ? 400 : 500, e.code === '23505' ? 'That email is already in use.' : e.code === '23503' ? 'Unknown site.' : 'Server error.') }
 }));
 
@@ -137,6 +137,7 @@ app.delete('/api/users/:id', auth('hr', 'admin'), h(async (req, res) => {
 
 // HR can reset an employee's password; an admin can reset anyone else's. The caller confirms with their own password.
 // The server makes a temporary password, returns it once, and the user must replace it at the next sign-in.
+// New accounts and resets get a temporary password made by the server. It is returned once and must be replaced at the first sign-in.
 const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; // no look-alikes such as 0/O or 1/l/I
 const tempPassword = () => Array.from({ length: 12 }, () => TEMP_CHARS[crypto.randomInt(TEMP_CHARS.length)]).join('');
 app.post('/api/users/:id/password', auth('hr', 'admin'), h(async (req, res) => {

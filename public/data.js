@@ -41,3 +41,19 @@ function passwordForm(forced) {
   };
   document.body.append(m); form.elements.current.focus();
 }
+
+// Every password box gets an eye button to show or hide what was typed, including boxes in pop-ups created later.
+function addEyes() {
+  document.querySelectorAll('input[type=password]:not([data-eye])').forEach(input => {
+    input.dataset.eye = 1;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'eye';
+    const paint = () => {
+      const shown = input.type === 'text';
+      b.innerHTML = `<i class="fa-solid fa-eye${shown ? '-slash' : ''}"></i>`;
+      b.setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+    };
+    b.onclick = () => { input.type = input.type === 'password' ? 'text' : 'password'; paint() };
+    paint(); input.after(b);
+  });
+}
+new MutationObserver(addEyes).observe(document.body, { childList: true, subtree: true });

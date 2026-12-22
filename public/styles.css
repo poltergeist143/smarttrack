@@ -1204,9 +1204,25 @@ input[type="range"] {
 .nrow .btn {
     padding: 6px 12px;
 }
+
 /* Small phones: the header now has three buttons, so drop the subtitle */
 @media (max-width: 560px) {
     #subtitle {
         display: none;
     }
+}
+
+/* Show / hide password */
+.eye {
+    flex: none;
+    background: none;
+    border: 0;
+    padding: 4px;
+    cursor: pointer;
+    color: var(--text-3);
+}
+
+.eye:hover,
+.eye:focus-visible {
+    color: var(--text-1);
 }
