@@ -8,8 +8,8 @@ if (!DATABASE_URL || !JWT_SECRET || JWT_SECRET.length < 16) throw new Error('Set
 const pool = new Pool({ connectionString: DATABASE_URL });
 const q = (sql, p) => pool.query(sql, p).then(r => r.rows);
 const ROLES = ['employee', 'hr', 'admin'], DEPTS = ['Design', 'Engineering', 'People', 'Sales', 'Finance', 'Marketing', 'IT', 'Operations'];
-const USER = 'id, name, email, role, title, dept, site_id AS site, since::text AS since';
-const attCols = p => ['user_id AS emp', 'date::text AS date', 'clock_in AS inn', 'clock_out AS "out"', 'site_id AS site', 'distance AS dist', 'status'].map(c => p + c).join(', ');
+const USER = 'id, name, email, role, title, dept, site_id AS site, since::text AS since, arrangement, schedule, home_addr AS "homeAddr", home_lat AS "homeLat", home_lng AS "homeLng", home_radius AS "homeRadius", must_change_password AS "mustChange"';
+const attCols = p => ['user_id AS emp', 'date::text AS date', 'clock_in AS inn', 'clock_out AS "out"', 'site_id AS site', 'distance AS dist', 'status', 'mode'].map(c => p + c).join(', ');
 const ATT = attCols('');
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }) };
@@ -25,10 +25,15 @@ function metres(a, b, c, d) {
 }
 
 // Loads the signed-in user from the database on every request, so role changes and deactivation apply immediately.
+// A temporary password only opens /api/me and the change-password call.
+const sign = (id, v) => jwt.sign({ sub: id, v }, JWT_SECRET, { expiresIn: '12h' });
+const TEMP_OK = ['/api/me', '/api/auth/password'];
 const auth = (...roles) => h(async (req, res, next) => {
-  let id; try { id = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), JWT_SECRET).sub } catch { fail(401, 'Please sign in again.') }
-  const [u] = await q(`SELECT ${USER} FROM users WHERE id = $1 AND active`, [id]);
-  if (!u) fail(401, 'Please sign in again.');
+  let t; try { t = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), JWT_SECRET) } catch { fail(401, 'Please sign in again.') }
+  const [u] = await q(`SELECT ${USER}, token_version AS tv FROM users WHERE id = $1 AND active`, [t.sub]);
+  if (!u || (t.v || 0) !== u.tv) fail(401, 'Please sign in again.');
+  delete u.tv;
+  if (u.mustChange && !TEMP_OK.includes(req.path)) fail(403, 'Change your temporary password first.');
   if (roles.length && !roles.includes(u.role)) fail(403, 'You do not have access to this.');
   req.user = u; next();
 });
@@ -42,15 +47,29 @@ const fails = new Map(); // shortcut: in-memory login throttle, fine for one ser
 app.post('/api/auth/login', h(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase(), key = email + '|' + req.ip, f = fails.get(key), live = f && Date.now() - f.t < 15 * 60e3;
   if (live && f.n >= 5) fail(429, 'Too many attempts. Try again in 15 minutes.');
-  const [u] = await q('SELECT id, name, role, title, password_hash FROM users WHERE lower(email) = $1 AND active', [email]);
+  const [u] = await q('SELECT id, name, role, title, password_hash, token_version AS tv FROM users WHERE lower(email) = $1 AND active', [email]);
   if (!u || !(await bcrypt.compare(String(req.body.password || ''), u.password_hash))) {
     fails.set(key, { n: live ? f.n + 1 : 1, t: Date.now() }); fail(401, 'Invalid email or password.');
   }
   fails.delete(key);
-  res.json({ token: jwt.sign({ sub: u.id }, JWT_SECRET, { expiresIn: '12h' }), userId: u.id, name: u.name, role: u.role, title: u.title });
+  res.json({ token: sign(u.id, u.tv), userId: u.id, name: u.name, role: u.role, title: u.title });
 }));
 
-app.get('/api/me', auth(), (req, res) => res.json({ user: req.user, today: nowLocal().date, grace: GRACE, allowSim: !!ALLOW_SIM }));
+app.get('/api/me', auth(), h(async (req, res) => res.json({ user: req.user, today: nowLocal().date, area: await todaysArea(req.user), grace: GRACE, allowSim: !!ALLOW_SIM })));
+
+// Anyone signed in can change their own password at any time. Other sessions are signed out.
+app.post('/api/auth/password', auth(), h(async (req, res) => {
+  const current = String(req.body.current ?? ''), pw = String(req.body.newPassword ?? ''), key = 'pw|' + req.user.id, f = fails.get(key), live = f && Date.now() - f.t < 15 * 60e3;
+  if (live && f.n >= 5) fail(429, 'Too many attempts. Try again in 15 minutes.');
+  if (pw.length < 8 || Buffer.byteLength(pw) > 72) fail(400, 'Password must be 8–72 characters.');
+  const [me] = await q('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  // 403, not 401: the client signs you out on 401
+  if (!(await bcrypt.compare(current, me.password_hash))) { fails.set(key, { n: live ? f.n + 1 : 1, t: Date.now() }); fail(403, 'Your current password is wrong.') }
+  if (pw === current) fail(400, 'Choose a password that is different from the current one.');
+  fails.delete(key);
+  const [u] = await q('UPDATE users SET password_hash = $1, must_change_password = false, token_version = token_version + 1 WHERE id = $2 RETURNING token_version AS tv', [await bcrypt.hash(pw, 10), req.user.id]);
+  res.json({ token: sign(req.user.id, u.tv) });
+}));
 
 app.get('/api/sites', auth(), h(async (req, res) => res.json(await q('SELECT id, name, addr, lat, lng, radius AS r FROM sites ORDER BY id'))));
 app.patch('/api/sites/:id', auth('admin'), h(async (req, res) => {
@@ -89,7 +108,7 @@ app.post('/api/users', auth('hr', 'admin'), h(async (req, res) => {
   if (!/^[\p{L}\p{N} &.,'/-]{2,60}$/u.test(s('title'))) fail(400, 'Job title has unsupported characters.');
   if (!ROLES.includes(role) || !DEPTS.includes(s('dept'))) fail(400, 'Invalid role or department.');
   try {
-    const [u] = await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id, since) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${USER}`,
+    const [u] = await q(`INSERT INTO users (name, email, password_hash, role, title, dept, site_id, since, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING ${USER}`,
       [s('name'), email, await bcrypt.hash(pw, 10), role, s('title'), s('dept'), +b.site, nowLocal().date]);
     if (DEVICE_ID.test(String(b.device))) await q(`INSERT INTO devices (user_id, device_id, label, approved) VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING`, [u.id, b.device, String(b.label || 'Phone').slice(0, 80)]);
     res.status(201).json(u);
@@ -116,14 +135,41 @@ app.delete('/api/users/:id', auth('hr', 'admin'), h(async (req, res) => {
   u ? res.json({ id }) : fail(404, 'User not found.');
 }));
 
-// HR can reset an employee's password; an admin can reset anyone's. The caller confirms with their own password.
+// HR can reset an employee's password; an admin can reset anyone else's. The caller confirms with their own password.
+// The server makes a temporary password, returns it once, and the user must replace it at the next sign-in.
+const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; // no look-alikes such as 0/O or 1/l/I
+const tempPassword = () => Array.from({ length: 12 }, () => TEMP_CHARS[crypto.randomInt(TEMP_CHARS.length)]).join('');
 app.post('/api/users/:id/password', auth('hr', 'admin'), h(async (req, res) => {
-  const pw = String(req.body.newPassword ?? '');
-  if (pw.length < 8 || pw.length > 72) fail(400, 'Password must be 8–72 characters.');
+  const id = +req.params.id;
+  if (id === req.user.id) fail(400, 'Use Change password for your own account.');
   const [me] = await q('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
   if (!(await bcrypt.compare(String(req.body.password || ''), me.password_hash))) fail(403, 'Wrong password.');
-  const [u] = await q(`UPDATE users SET password_hash = $1 WHERE id = $2 AND active ${req.user.role === 'admin' ? '' : "AND role = 'employee'"} RETURNING id`, [await bcrypt.hash(pw, 10), +req.params.id]);
-  u ? res.json({ id: u.id }) : fail(404, 'User not found.');
+  const temp = tempPassword();
+  const [u] = await q(`UPDATE users SET password_hash = $1, must_change_password = true, token_version = token_version + 1 WHERE id = $2 AND active ${req.user.role === 'admin' ? '' : "AND role = 'employee'"} RETURNING id`, [await bcrypt.hash(temp, 10), id]);
+  u ? res.set('Cache-Control', 'no-store').json({ id: u.id, temporaryPassword: temp }) : fail(404, 'User not found.');
+}));
+
+// Work setup. Onsite: may time in at any authorised site. Hybrid: follows a weekly schedule of office and home days.
+// HR sets it for employees, an admin for employees and HR. Nobody sets their own.
+app.put('/api/users/:id/arrangement', auth('hr', 'admin'), h(async (req, res) => {
+  const id = +req.params.id, b = req.body;
+  if (id === req.user.id) fail(400, 'You cannot change your own work setup.');
+  if (!['onsite', 'hybrid'].includes(b.arrangement)) fail(400, 'Choose onsite or hybrid.');
+  const scope = req.user.role === 'admin' ? "AND role <> 'admin'" : "AND role = 'employee'";
+  let sql = "arrangement = 'onsite'", args = []; // switching to onsite keeps the saved hybrid details for later
+  if (b.arrangement === 'hybrid') {
+    // weekdays must be office or home; rest days are only allowed on Saturday and Sunday (the app counts weekdays as working days)
+    if (!/^[oh]{5}[ohx]{2}$/.test(String(b.schedule))) fail(400, 'Set every weekday to office or home.');
+    const { homeLat: lat, homeLng: lng, homeRadius: radius } = b, addr = String(b.homeAddr ?? '').trim(), site = +b.site;
+    if (addr.length < 2 || addr.length > 120) fail(400, 'Enter the home address.');
+    if (typeof lat !== 'number' || typeof lng !== 'number' || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail(400, 'Enter a valid home latitude and longitude.');
+    if (!Number.isInteger(radius) || radius < 50 || radius > 500) fail(400, 'Radius must be 50–500 m.');
+    if (!Number.isInteger(site) || !(await q('SELECT 1 FROM sites WHERE id = $1', [site])).length) fail(400, 'Unknown site.');
+    sql = "arrangement = 'hybrid', schedule = $2, site_id = $3, home_addr = $4, home_lat = $5, home_lng = $6, home_radius = $7";
+    args = [b.schedule, site, addr, lat, lng, radius];
+  }
+  const [u] = await q(`UPDATE users SET ${sql} WHERE id = $1 AND active ${scope} RETURNING ${USER}`, [id, ...args]);
+  u ? res.json(u) : fail(404, 'User not found.');
 }));
 
 // Dynamic QR: token = 30 s time slot + HMAC. Valid for its slot and the next one (30–60 s).
@@ -141,16 +187,28 @@ app.get('/api/qr', (req, res) => { // public: the landing page shows it before a
   res.set('Cache-Control', 'no-store').json({ token: w + '.' + qrSig(w), expires: (w + 1) * QR_STEP - Date.now() });
 });
 
-async function checkSite(lat, lng) { // the nearest site, or an error if the phone is outside every geofence
+// Where this person may time in today. null = any authorised site (onsite staff).
+async function todaysArea(u) {
+  if (u.arrangement !== 'hybrid') return null;
+  const day = u.schedule[(new Date(nowLocal().date + 'T00:00Z').getUTCDay() + 6) % 7]; // Monday = 0
+  if (day === 'x') return { mode: 'off' };
+  if (day === 'h') return { mode: 'wfh', id: null, name: 'Home', lat: u.homeLat, lng: u.homeLng, r: u.homeRadius };
+  const [s] = await q('SELECT id, name, lat, lng, radius AS r FROM sites WHERE id = $1', [u.site]);
+  return { mode: 'onsite', ...s };
+}
+async function checkArea(uid, lat, lng) { // the allowed area the phone is in, or an error
   if (typeof lat !== 'number' || typeof lng !== 'number' || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail(400, 'Location is required.');
-  const best = (await q('SELECT id, name, lat, lng, radius FROM sites')).map(s => ({ s, d: metres(lat, lng, s.lat, s.lng) })).sort((a, b) => a.d - b.d)[0];
-  if (best.d > best.s.radius) fail(403, `You are ${best.d >= 1000 ? (best.d / 1000).toFixed(1) + ' km' : Math.round(best.d) + ' m'} from ${best.s.name} (limit ${best.s.radius} m).`);
+  const [u] = await q(`SELECT ${USER} FROM users WHERE id = $1`, [uid]), area = await todaysArea(u);
+  if (area?.mode === 'off') fail(403, 'Today is a rest day in your work schedule.');
+  const areas = area ? [area] : (await q('SELECT id, name, lat, lng, radius AS r FROM sites')).map(s => ({ mode: 'onsite', ...s }));
+  const best = areas.map(s => ({ s, d: metres(lat, lng, s.lat, s.lng) })).sort((a, b) => a.d - b.d)[0];
+  if (best.d > best.s.r) fail(403, `${area ? (area.mode === 'wfh' ? 'Today is a work-from-home day. ' : 'Today is an office day. ') : ''}You are ${best.d >= 1000 ? (best.d / 1000).toFixed(1) + ' km' : Math.round(best.d) + ' m'} from ${best.s.name} (limit ${best.s.r} m).`);
   return best;
 }
 async function clockIn(uid, lat, lng) {
-  const best = await checkSite(lat, lng), { date, min } = nowLocal();
-  const [r] = await q(`INSERT INTO attendance (user_id, date, clock_in, site_id, distance, status) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id, date) DO NOTHING RETURNING ${ATT}`,
-    [uid, date, min, best.s.id, Math.round(best.d), min > GRACE ? 'late' : 'present']);
+  const best = await checkArea(uid, lat, lng), { date, min } = nowLocal();
+  const [r] = await q(`INSERT INTO attendance (user_id, date, clock_in, site_id, distance, status, mode) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (user_id, date) DO NOTHING RETURNING ${ATT}`,
+    [uid, date, min, best.s.id, Math.round(best.d), min > GRACE ? 'late' : 'present', best.s.mode]);
   return r || fail(409, 'You already clocked in today.');
 }
 async function clockOut(uid) {
@@ -174,7 +232,7 @@ async function checkDevice(user, device) {
 async function qrPunch(uid, { token, action, lat, lng }) {
   const key = qrCheck(token, uid);
   if (action !== 'in' && action !== 'out') fail(400, 'Choose time in or time out.');
-  const r = action === 'in' ? await clockIn(uid, lat, lng) : (await checkSite(lat, lng), await clockOut(uid));
+  const r = action === 'in' ? await clockIn(uid, lat, lng) : (await checkArea(uid, lat, lng), await clockOut(uid));
   qrUsed.add(key); setTimeout(() => qrUsed.delete(key), 2 * QR_STEP);
   return r;
 }

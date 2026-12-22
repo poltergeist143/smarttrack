@@ -46,3 +46,15 @@ CREATE TABLE IF NOT EXISTS devices (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, device_id)
 );
+
+-- Added later: these also upgrade an existing database, because this file runs on every start.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version int NOT NULL DEFAULT 0; -- bumped on password change/reset to sign out old sessions
+ALTER TABLE users ADD COLUMN IF NOT EXISTS arrangement text NOT NULL DEFAULT 'onsite' CHECK (arrangement IN ('onsite', 'hybrid'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS schedule text CHECK (schedule ~ '^[ohx]{7}$'); -- Monday to Sunday: o = office, h = home, x = rest day
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_addr text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_lat double precision;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_lng double precision;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_radius int CHECK (home_radius BETWEEN 50 AND 500);
+ALTER TABLE attendance ALTER COLUMN site_id DROP NOT NULL; -- empty for work-from-home days
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'onsite' CHECK (mode IN ('onsite', 'wfh'));

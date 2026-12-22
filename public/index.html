@@ -34,6 +34,8 @@
         <div class="sp"></div>
         <div class="clockchip" id="topclock"></div>
         <button class="icon-btn" aria-label="Notifications" onclick="toggleNotif()"></button>
+        <button class="icon-btn" aria-label="Change password" title="Change password" onclick="passwordForm()"><i
+            class="fa-solid fa-key"></i></button>
         <button class="icon-btn" aria-label="Sign out" title="Sign out" onclick="logout()"><i
             class="fa-solid fa-right-from-bracket"></i></button>
         <div class="user">
@@ -51,13 +53,15 @@
   <script>
       // Load everything the page needs, then start app.js (it reads window.BOOT).
       (async () => {
-        const [m, sites] = await Promise.all([api('/api/me'), api('/api/sites')]);
+        const m = await api('/api/me');
+        if (m.user.mustChange) { document.body.textContent = ''; return passwordForm(true) }
+        const sites = await api('/api/sites');
         const users = m.user.role === 'employee' ? [m.user] : await api('/api/users');
-        window.BOOT = { me: m.user, users, sites, att: await api('/api/attendance'), today: m.today, grace: m.grace, allowSim: m.allowSim };
+        window.BOOT = { me: m.user, users, sites, att: await api('/api/attendance'), today: m.today, area: m.area, grace: m.grace, allowSim: m.allowSim };
         document.body.append(Object.assign(document.createElement('script'), { src: 'app.js' }));
       })().catch(e => { document.body.textContent = 'Could not load SMARTTRACK: ' + e.message });
   </script>
 </body>
-// version 1.22.4
+// version 1.22.5
 
 </html>

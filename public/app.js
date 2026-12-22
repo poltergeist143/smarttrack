@@ -1,7 +1,7 @@
     const $ = (s, r = document) => r.querySelector(s);
     const ROLES = { employee: 'Employee', hr: 'HR', admin: 'Admin' };
     // Everything below was loaded from the server by index.html. The role comes from the database, not from the login token.
-    const { me: ME_USER, users: USERS, sites: SITES, att: ATT, today: TODAY, grace: GRACE, allowSim: ALLOW_SIM } = window.BOOT;
+    const { me: ME_USER, users: USERS, sites: SITES, att: ATT, today: TODAY, area: AREA, grace: GRACE, allowSim: ALLOW_SIM } = window.BOOT;
     const ME = ME_USER.id, ROLE = ME_USER.role, NAME = ME_USER.name;
     const siteOf = id => SITES.find(s => s.id === id);
 
@@ -48,7 +48,10 @@
     const stChip = s => s ? chip(s) : '<span class="chip c-navy">Not in yet</span>';
     const lateBy = r => r && r.status === 'late' ? (r.inn - GRACE) + ' min' : '—';
     const hrsOf = r => r && r.out != null && r.inn != null ? ((r.out - r.inn) / 60).toFixed(1) + 'h' : '—';
-    const place = r => r && r.inn != null ? (r.site ? siteOf(r.site).name + ' · ' + r.dist + ' m' : 'Remote') : '—';
+    const whereOf = r => r.mode === 'wfh' ? 'Work from home' : r.site ? siteOf(r.site)?.name || '—' : 'Remote';
+    const place = r => r && r.inn != null ? whereOf(r) + (r.dist != null ? ' · ' + r.dist + ' m' : '') : '—';
+    const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], DAY_NAME = { o: 'Office', h: 'Home', x: 'Rest' };
+    const setupText = u => u.arrangement !== 'hybrid' ? 'Any authorised site' : 'Home: ' + (DOW.filter((_, i) => u.schedule[i] === 'h').join(', ') || 'none');
     function ustats(u, n = 30) { // last n counted days; today only counts once the person has clocked in
       const d = udays(u).filter(x => x.date !== TODAY || x.rec).slice(0, n), a = d.filter(att), late = a.filter(x => x.rec.status === 'late'), done = a.filter(x => x.rec.out != null);
       const mins = late.map(x => x.rec.inn - GRACE);
@@ -144,7 +147,7 @@
  <div class="legend"><span><i class="bg-[#16A36A]"></i>On time</span><span><i class="bg-[#F4B740]"></i>Late</span><span><i class="bg-[#36A3F7]"></i>Remote</span></div></div>${stacked(wk, Math.max(EMP.length, 1))}</div>
  <div class="card"><h3>${live ? "Today's" : D(REF)} status</h3><p class="sub">${s.n} employees</p><div class="justify-center row">${s.n ? donut(seg, rate + '%') : ''}</div>${legend(seg)}</div></div>
  <div class="mt-5 grid g21"><div class="card"><h3>Attendance rate trend</h3><p class="sub">Share of employees checked in, last 30 days</p>${line(tr, 50, 100)}</div>
- <div class="card"><h3>Recent check-ins</h3><p class="sub">Verified by geofence</p>${feed.map(r => { const e = eById(r.emp); return `<div class="act">${av(e, 36)}<div class="flex-1"><b>${esc(e.name)}</b><small>${r.site ? esc(siteOf(r.site).name) + ' · ' + r.dist + ' m' : 'Remote'}</small></div><div class="text-right"><b>${T(r.inn)}</b><br>${chip(r.status)}</div></div>` }).join('') || '<p class="sub">No check-ins yet.</p>'}</div></div>`
+ <div class="card"><h3>Recent check-ins</h3><p class="sub">Verified by geofence</p>${feed.map(r => { const e = eById(r.emp); return `<div class="act">${av(e, 36)}<div class="flex-1"><b>${esc(e.name)}</b><small>${esc(place(r))}</small></div><div class="text-right"><b>${T(r.inn)}</b><br>${chip(r.status)}</div></div>` }).join('') || '<p class="sub">No check-ins yet.</p>'}</div></div>`
     };
 
     // Employee (and HR): personal summary
@@ -176,7 +179,7 @@
     };
 
     let pos = null;
-    const PRESETS = { 'in1': ['At Headquarters', 1, 40, 30], 'in2': ['At Tech Park Branch', 2, -60, 50], 'edge': ['Just outside Headquarters', 1, 260, 90], 'far': ['Across town', 1, 3200, -2100] };
+    const PRESETS = { ...(AREA?.mode === 'wfh' && { home: ['At home', 0, 20, 20] }), 'in1': ['At Headquarters', 1, 40, 30], 'in2': ['At Tech Park Branch', 2, -60, 50], 'edge': ['Just outside Headquarters', 1, 260, 90], 'far': ['Across town', 1, 3200, -2100] };
     function mapSvg(site, p) {
       const W = 420, H = 260, cx = W / 2, cy = H / 2; let dx = 0, dy = 0, d = 0;
       if (p) { dx = (p.lng - site.lng) * 111320 * Math.cos(site.lat * Math.PI / 180); dy = (p.lat - site.lat) * 110540; d = Math.hypot(dx, dy) }
@@ -184,18 +187,19 @@
       const ux = cx + Math.max(-190, Math.min(190, dx * sc)), uy = cy - Math.max(-115, Math.min(115, dy * sc));
       let g = ''; for (let i = 0; i < W; i += 30)g += `<line x1="${i}" x2="${i}" y1="0" y2="${H}" stroke="rgba(255,255,255,0.08)"/>`; for (let i = 0; i < H; i += 30)g += `<line y1="${i}" y2="${i}" x1="0" x2="${W}" stroke="rgba(255,255,255,0.08)"/>`;
       return `<svg class="map" viewBox="0 0 ${W} ${H}">${g}<circle cx="${cx}" cy="${cy}" r="${r}" fill="${ok || !p ? 'rgba(54,163,247,.18)' : 'rgba(220,53,69,.12)'}" stroke="${ok || !p ? '#2864A5' : '#DC3545'}" stroke-width="2" stroke-dasharray="6 5"/>
- <circle cx="${cx}" cy="${cy}" r="7" fill="#F5F7FA"/><text x="${cx}" y="${cy + 24}" text-anchor="middle" style="font-weight:600;fill:#C7D5E8">${site.name} · ${site.r} m</text>
+ <circle cx="${cx}" cy="${cy}" r="7" fill="#F5F7FA"/><text x="${cx}" y="${cy + 24}" text-anchor="middle" style="font-weight:600;fill:#C7D5E8">${esc(site.name)} · ${site.r} m</text>
  ${p ? `<line x1="${cx}" y1="${cy}" x2="${ux}" y2="${uy}" stroke="#173B67" stroke-opacity=".3" stroke-dasharray="3 4"/><circle cx="${ux}" cy="${uy}" r="16" fill="${ok ? '#16A36A' : '#DC3545'}" opacity=".25"><animate attributeName="r" values="8;18;8" dur="2s" repeatCount="indefinite"/></circle><circle cx="${ux}" cy="${uy}" r="8" fill="${ok ? '#16A36A' : '#DC3545'}" stroke="#fff" stroke-width="3"/>` : ''}</svg>`
     }
-    function verdict() { if (!pos) return null; let best = null; SITES.forEach(s => { const d = haversine(pos.lat, pos.lng, s.lat, s.lng); if (!best || d < best.d) best = { s, d } }); return { ...best, ok: best.d <= best.s.r } }
+    function verdict() { if (!pos || AREA?.mode === 'off') return null; let best = null; (AREA ? [AREA] : SITES).forEach(s => { const d = haversine(pos.lat, pos.lng, s.lat, s.lng); if (!best || d < best.d) best = { s, d } }); return { ...best, ok: best.d <= best.s.r } }
     V.checkin = () => {
-      const v = verdict(), site = v ? v.s : SITES[0], has = mine && mine.inn != null, done = mine && mine.out != null;
+      const v = verdict(), site = v ? v.s : AREA && AREA.mode !== 'off' ? AREA : SITES[0], has = mine && mine.inn != null, done = mine && mine.out != null;
       return `<div class="grid g2"><div class="card"><div class="row between"><div><h3>Today's attendance</h3><p class="sub">${today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>${mine ? chip(mine.status) : '<span class="chip c-navy">Not checked in</span>'}</div>
  <div class="bigclock" id="bc">--:--:--</div>
+ ${AREA ? `<div class="banner c-info">${ic('pin')}<div><b>${AREA.mode === 'off' ? 'Rest day' : AREA.mode === 'wfh' ? 'Work-from-home day' : 'Office day'}</b>${AREA.mode === 'off' ? 'Your schedule has no time in today.' : 'Today you can time in only within ' + AREA.r + ' m of ' + (AREA.mode === 'wfh' ? 'your registered home' : esc(AREA.name)) + '.'}</div></div>` : ''}
  <div class="steps"><div><b>${T(mine?.inn)}</b>Clock in</div><div><b>${T(mine?.out)}</b>Clock out</div><div><b>${mine && mine.out ? ((mine.out - mine.inn) / 60).toFixed(1) + 'h' : '—'}</b>Hours</div></div>
- <div id="verdict">${v ? (v.ok ? `<div class="banner c-ok">${ic('check')}<div><b>Location verified</b>You are ${Math.round(v.d)} m from ${v.s.name} (limit ${v.s.r} m).</div></div>`
-          : `<div class="banner c-bad">${ic('alert')}<div><b>Outside allowed area</b>You are ${v.d >= 1000 ? (v.d / 1000).toFixed(1) + ' km' : Math.round(v.d) + ' m'} from the nearest site, ${v.s.name} (limit ${v.s.r} m).</div></div>`)
-          : `<div class="banner c-info">${ic('pin')}<div><b>Verify your location</b>Allow GPS access, or pick a demo position, to enable clocking in.</div></div>`}</div>
+ <div id="verdict">${v ? (v.ok ? `<div class="banner c-ok">${ic('check')}<div><b>Location verified</b>You are ${Math.round(v.d)} m from ${esc(v.s.name)} (limit ${v.s.r} m).</div></div>`
+          : `<div class="banner c-bad">${ic('alert')}<div><b>Outside allowed area</b>You are ${v.d >= 1000 ? (v.d / 1000).toFixed(1) + ' km' : Math.round(v.d) + ' m'} from ${AREA ? '' : 'the nearest site, '}${esc(v.s.name)} (limit ${v.s.r} m).</div></div>`)
+          : AREA?.mode === 'off' ? '' : `<div class="banner c-info">${ic('pin')}<div><b>Verify your location</b>Allow GPS access, or pick a demo position, to enable clocking in.</div></div>`}</div>
  <div id="devbox"></div>
  <div class="row wrap"><button class="btn ghost" onclick="detect()">${ic('nav')} Detect my location</button>
  ${ALLOW_SIM ? `<div class="field">${ic('pin')}<select id="sim" onchange="simulate(this.value)"><option value="">Simulate position…</option>${Object.entries(PRESETS).map(([k, x]) => `<option value="${k}">${x[0]}</option>`).join('')}</select></div>` : ''}</div>
@@ -210,7 +214,7 @@
         e => toast('Location unavailable (' + esc(e.message) + '). Try a simulated position.', 'warn'), { enableHighAccuracy: true, timeout: 10000 })
     }
     function simulate(k) {
-      if (!k) return; const [n, sid, dx, dy] = PRESETS[k], s = siteOf(sid);
+      if (!k) return; const [n, sid, dx, dy] = PRESETS[k], s = sid ? siteOf(sid) : AREA;
       pos = { lat: s.lat + dy / 110540, lng: s.lng + dx / (111320 * Math.cos(s.lat * Math.PI / 180)), src: 'Simulated — ' + n }; render()
     }
     async function clock(type, token) { // token is set when it comes from a scanned QR; returns the error message, if any
@@ -307,16 +311,17 @@
  <button class="btn" onclick="userForm()">${ic('plus')} Add user</button></div>
  <div class="row wrap mb-[18px]">${sel('title', 'All job titles', uniq('title'))}${sel('dept', 'All departments', uniq('dept'))}${sel('site', 'All sites', SITES.map(s => [s.id, s.name]))}${sel('role', 'All roles', Object.entries(ROLES).filter(([k]) => admin || k !== 'admin'))}
  ${Object.values(uf).some(Boolean) ? `<button class="btn ghost" onclick="uf={title:'',dept:'',site:'',role:''};render()">${ic('x')} Clear</button>` : ''}</div>
- <div class="tw"><table><thead><tr><th>User</th><th>Job title</th><th>Department</th><th>Site</th><th>System role</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><div class="who">${av(u, 36)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div></td><td>${esc(u.title)}</td><td>${esc(u.dept)}</td><td>${esc(siteOf(u.site)?.name || '—')}</td>
+ <div class="tw"><table><thead><tr><th>User</th><th>Job title</th><th>Department</th><th>Site</th><th>Work setup</th><th>System role</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><div class="who">${av(u, 36)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div></td><td>${esc(u.title)}</td><td>${esc(u.dept)}</td><td>${esc(siteOf(u.site)?.name || '—')}</td>
+ <td>${u.role === 'admin' ? '—' : `<span class="chip ${u.arrangement === 'hybrid' ? 'c-info' : 'c-navy'}">${u.arrangement === 'hybrid' ? 'Hybrid' : 'Onsite'}</span><small style="display:block">${esc(setupText(u))}</small>`}</td>
  <td>${admin ? `<div class="field sm"><select ${u.id === ME ? 'disabled title="You cannot change your own role"' : ''} onchange="setRole(${u.id},this.value)">${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : roleChip(u.role)}</td>
- <td>${u.id !== ME && (admin || u.role === 'employee') ? `<div class="row wrap"><button class="btn ghost" onclick="resetPw(${u.id})">${ic('key')} Reset password</button><button class="btn ghost" onclick="delUser(${u.id})">${ic('x')} Delete</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">No users match these filters.</td></tr>'}</tbody></table></div></div>`
+ <td>${u.id !== ME && (admin || u.role === 'employee') ? `<div class="row wrap">${u.role === 'admin' ? '' : `<button class="btn ghost" onclick="setupForm(${u.id})">${ic('pin')} Work setup</button>`}<button class="btn ghost" onclick="resetPw(${u.id})">${ic('key')} Reset password</button><button class="btn ghost" onclick="delUser(${u.id})">${ic('x')} Delete</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="7">No users match these filters.</td></tr>'}</tbody></table></div></div>`
     };
     function userForm() {
       const admin = ROLE === 'admin', m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
       const f = (l, h) => `<label>${l}</label><div class="field">${h}</div>`;
       m.innerHTML = `<form class="card" onsubmit="addUser(event)" autocomplete="off"><h3>Add user</h3><p class="sub">Creates a login for this person.</p>
  ${f('Full name', '<input name="name" required maxlength="60" placeholder="Jane Tan">')}${f('Work email', '<input name="email" type="email" required placeholder="jane@company.com">')}
- ${f('Temporary password', '<input name="password" type="text" required minlength="8" placeholder="At least 8 characters">')}${f('Job title', '<input name="title" required maxlength="60" placeholder="e.g. Sales Executive">')}
+ ${f('Temporary password (they must change it at first sign in)', '<input name="password" type="text" required minlength="8" placeholder="At least 8 characters">')}${f('Job title', '<input name="title" required maxlength="60" placeholder="e.g. Sales Executive">')}
  ${f('Department', `<select name="dept">${DEPTS.map(d => `<option>${d}</option>`).join('')}</select>`)}${f('Work site', `<select name="site">${SITES.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}</select>`)}
  ${f('System role', `<select name="role" ${admin ? '' : 'disabled'}>${Object.entries(ROLES).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>`)}
  ${admin ? '' : '<p class="sub mt-1">HR can create employee accounts. Only an admin can grant HR or admin roles.</p>'}
@@ -357,17 +362,57 @@
 
     function resetPw(id) {
       const u = USERS.find(x => x.id === id); if (!u) return;
-      const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
-      m.innerHTML = `<form class="card" autocomplete="off"><h3>Reset password for ${esc(u.name)}</h3><p class="sub">Give them the new password. They can sign in with it right away.</p>
- <label>New password</label><div class="field"><input name="newPassword" type="text" required minlength="8" maxlength="72" placeholder="At least 8 characters"></div>
+      const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m && !m.dataset.shown) m.remove() };
+      m.innerHTML = `<form class="card" autocomplete="off"><h3>Reset password for ${esc(u.name)}</h3><p class="sub">A temporary password is generated. They are signed out and must choose a new one at next sign in.</p>
  <label>Your password</label><div class="field"><input name="password" type="password" required placeholder="Confirm with your own password" autocomplete="current-password"></div>
- <div class="row mt-3"><button class="btn" type="submit">${ic('check')} Reset password</button><button type="button" class="btn ghost" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`;
+ <div class="row mt-3"><button class="btn" type="submit">${ic('key')} Generate temporary password</button><button type="button" class="btn ghost" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`;
       m.querySelector('form').onsubmit = async e => {
-        e.preventDefault(); const f = new FormData(e.target);
-        try { await api('/api/users/' + id + '/password', { newPassword: f.get('newPassword'), password: f.get('password') }); m.remove(); toast(`Password reset for ${esc(u.name)}.`) }
-        catch (err) { toast(esc(err.message), 'bad') }
+        e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('[type=submit]'); b.disabled = true;
+        try {
+          const { temporaryPassword: temp } = await api('/api/users/' + id + '/password', { password: f.get('password') });
+          u.mustChange = true; m.dataset.shown = 1; // a stray click outside must not lose it
+          m.innerHTML = `<div class="card"><h3>Temporary password for ${esc(u.name)}</h3><p class="sub">Copy it now and give it to them privately. It is shown only once.</p>
+ <div class="field"><input id="temp" readonly value="${esc(temp)}" style="font-family:monospace;font-size:18px"></div>
+ <div class="row mt-3"><button class="btn" id="copy">${ic('check')} Copy</button><button class="btn ghost" onclick="this.closest('.modal').remove()">Done</button></div></div>`;
+          m.querySelector('#copy').onclick = () => { m.querySelector('#temp').select(); navigator.clipboard?.writeText(temp).then(() => toast('Copied.'), () => toast('Press Ctrl+C to copy.', 'warn')) || toast('Press Ctrl+C to copy.', 'warn') };
+        }
+        catch (err) { b.disabled = false; toast(esc(err.message), 'bad') }
       };
       document.body.append(m); m.querySelector('input').focus()
+    }
+
+    // HR + Admin: onsite or hybrid, and for hybrid the office, home area and weekly schedule
+    function setupForm(id) {
+      const u = USERS.find(x => x.id === id); if (!u) return;
+      const m = document.createElement('div'); m.className = 'modal'; m.onclick = e => { if (e.target === m) m.remove() };
+      const f = (l, h) => `<label>${l}</label><div class="field">${h}</div>`, sch = u.schedule || 'oooooxx';
+      const opt = (v, t, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`;
+      m.innerHTML = `<form class="card" autocomplete="off"><h3>Work setup · ${esc(u.name)}</h3><p class="sub">Onsite staff can time in at any authorised site. Hybrid staff can time in only where the schedule says for that day.</p>
+ ${f('Category', `<select name="arrangement">${opt('onsite', 'Onsite', u.arrangement)}${opt('hybrid', 'Hybrid', u.arrangement)}</select>`)}
+ <fieldset id="hy" style="border:0;padding:0">
+ ${f('Office for onsite days', `<select name="site">${SITES.map(s => opt(s.id, esc(s.name), u.site)).join('')}</select>`)}
+ ${DOW.map((d, i) => f(d, `<select name="d${i}">${opt('o', DAY_NAME.o, sch[i])}${opt('h', DAY_NAME.h, sch[i])}${i > 4 ? opt('x', DAY_NAME.x, sch[i]) : ''}</select>`)).join('')}
+ ${f('Home address', `<input name="homeAddr" required maxlength="120" value="${esc(u.homeAddr)}">`)}
+ ${f('Home latitude', `<input name="homeLat" type="number" step="any" min="-90" max="90" required value="${u.homeLat ?? ''}">`)}${f('Home longitude', `<input name="homeLng" type="number" step="any" min="-180" max="180" required value="${u.homeLng ?? ''}">`)}
+ <p class="sub mt-1">In Google Maps, right-click the home and click the two numbers to copy them.</p>
+ ${f('Home radius (m, 50–500)', `<input name="homeRadius" type="number" min="50" max="500" step="10" required value="${u.homeRadius ?? 150}">`)}
+ </fieldset>
+ <div class="row mt-3"><button class="btn" type="submit">${ic('check')} Save</button><button type="button" class="btn ghost" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`;
+      const form = m.querySelector('form'), el = k => form.elements[k], hy = m.querySelector('#hy');
+      const show = () => { const on = el('arrangement').value === 'hybrid'; hy.disabled = !on; hy.style.display = on ? '' : 'none' };
+      el('arrangement').addEventListener('change', show); show();
+      // Pasting "1.3521, 103.8198" into latitude fills both fields
+      el('homeLat').addEventListener('paste', e => { const p = e.clipboardData.getData('text').match(/^\s*\(?(-?[\d.]+)\s*,\s*(-?[\d.]+)\)?\s*$/); if (p) { e.preventDefault(); el('homeLat').value = p[1]; el('homeLng').value = p[2] } });
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const body = el('arrangement').value === 'onsite' ? { arrangement: 'onsite' } : {
+          arrangement: 'hybrid', site: +el('site').value, schedule: DOW.map((_, i) => el('d' + i).value).join(''),
+          homeAddr: el('homeAddr').value.trim(), homeLat: +el('homeLat').value, homeLng: +el('homeLng').value, homeRadius: +el('homeRadius').value
+        };
+        try { Object.assign(u, await api('/api/users/' + id + '/arrangement', body, 'PUT')); refreshEmp(); m.remove(); toast(`Work setup saved for ${esc(u.name)}.`); render() }
+        catch (err) { toast(esc(err.message), 'bad') }
+      };
+      document.body.append(m)
     }
 
     // Admin only
@@ -509,7 +554,7 @@
       for (let i = ATT.length; i--;) if (ATT[i].date === TODAY) ATT.splice(i, 1);
       ATT.push(...rows); mine = recOf(ME, TODAY);
       const evs = fresh.filter(([r]) => r.emp !== ME && eById(r.emp)), msg = ([r, kind]) => {
-        const late = kind === 'in' && r.status === 'late'; events.unshift({ name: eById(r.emp).name, kind, late, at: kind === 'in' ? r.inn : r.out, where: r.site ? siteOf(r.site)?.name || '' : 'Remote' });
+        const late = kind === 'in' && r.status === 'late'; events.unshift({ name: eById(r.emp).name, kind, late, at: kind === 'in' ? r.inn : r.out, where: whereOf(r) });
         if (evs.length <= 3) toast(`${esc(eById(r.emp).name)} timed ${kind} at ${T(kind === 'in' ? r.inn : r.out)}${late ? ' (late)' : ''}.`, late ? 'warn' : 'info')
       };
       evs.forEach(msg); if (evs.length > 3) toast(`${evs.length} employees timed in or out.`, 'info');

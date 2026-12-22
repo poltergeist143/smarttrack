@@ -1204,3 +1204,9 @@ input[type="range"] {
 .nrow .btn {
     padding: 6px 12px;
 }
+/* Small phones: the header now has three buttons, so drop the subtitle */
+@media (max-width: 560px) {
+    #subtitle {
+        display: none;
+    }
+}
